@@ -11,13 +11,13 @@
     "run_worker_first": ["/api/*", "/media/*"]
   },
   "r2_buckets": [
-    { "binding": "BUCKET", "bucket_name": "shared-gallery-media" }
+    { "binding": "BUCKET", "bucket_name": "sujeet-wedding" }
   ],
   "d1_databases": [
     {
       "binding": "DB",
       "database_name": "shared-gallery-db",
-      "database_id": "4fbfc48e-ae23-4630-9a48-9d6ffda5946a",
+      "database_id": "18bffc44-dfe2-468d-891e-82ad3fb39d6b",
       "migrations_dir": "migrations"
     }
   ],
