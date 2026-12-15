@@ -80,13 +80,15 @@ export default function RecentlyDeleted({ onBack }: { onBack: () => void }) {
         {items?.map((image) => (
           <li key={image.id} className="flex flex-col gap-1.5">
             <div className="relative aspect-square w-full overflow-hidden rounded-lg bg-stone-900">
-              <img
+              {image.contentType.startsWith("video/") ? (
+                <div className="flex h-full items-center justify-center bg-stone-800 text-xs font-semibold tracking-widest text-stone-300">VIDEO</div>
+              ) : <img
                 src={api.mediaUrl(image.mediaKey, "thumb")}
                 alt={image.caption ?? image.originalName}
                 loading="lazy"
                 decoding="async"
                 className="h-full w-full object-cover opacity-60"
-              />
+              />}
               {image.deletedAt && (
                 <span className="absolute bottom-1.5 left-1.5 rounded-md bg-black/70 px-1.5 py-0.5 text-[11px] tabular-nums text-stone-300">
                   {daysLeft(image.deletedAt)} days left

@@ -24,8 +24,36 @@
   ],
   "images": { "binding": "IMAGES" },
   "routes": [
-    { "pattern": "gallery.pvcodes.in", "custom_domain": true }
+    { "pattern": "sujeet-wedding-gallery.pvcodes.in", "custom_domain": true }
   ],
   "vars": { "SESSION_TTL_DAYS": "30" },
-  "observability": { "enabled": true }
+  "observability": { "enabled": true },
+  "env": {
+    "personal": {
+      "name": "personal-gallery",
+      "workers_dev": false,
+      "assets": {
+        "binding": "ASSETS",
+        "not_found_handling": "single-page-application",
+        "run_worker_first": ["/api/*", "/media/*"]
+      },
+      "r2_buckets": [
+        { "binding": "BUCKET", "bucket_name": "personal-media" }
+      ],
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "personal-gallery-db",
+          "database_id": "99f4bbb2-cd23-4b19-8f21-43b52ff4b6ec",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "images": { "binding": "IMAGES" },
+      "routes": [
+        { "pattern": "gallery.pvcodes.in", "custom_domain": true }
+      ],
+      "vars": { "SESSION_TTL_DAYS": "30" },
+      "observability": { "enabled": true }
+    }
+  }
 }

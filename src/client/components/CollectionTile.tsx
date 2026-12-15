@@ -32,7 +32,9 @@ export default function CollectionTile({
         />
         <div className="absolute inset-0 overflow-hidden rounded-lg bg-stone-800 shadow-md">
           {cover ? (
-            <img
+            cover.contentType.startsWith("video/") ? (
+              <div className="flex h-full items-center justify-center bg-stone-900 text-xs font-semibold tracking-widest text-stone-300">VIDEO</div>
+            ) : <img
               src={mediaUrl(cover.mediaKey, "thumb")}
               alt=""
               loading="lazy"

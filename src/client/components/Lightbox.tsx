@@ -85,7 +85,9 @@ export default function Lightbox({
   // Preload neighbours so navigation feels instant.
   useEffect(() => {
     for (const neighbour of [images[index - 1], images[index + 1]]) {
-      if (neighbour) new Image().src = api.mediaUrl(neighbour.mediaKey, "full");
+      if (neighbour && !neighbour.contentType.startsWith("video/")) {
+        new Image().src = api.mediaUrl(neighbour.mediaKey, "full");
+      }
     }
     if (onNearEnd && index >= images.length - 3) onNearEnd();
   }, [index, images, onNearEnd]);
@@ -281,18 +283,31 @@ export default function Lightbox({
         onTouchMove={onTouchMove}
         onTouchEnd={onTouchEnd}
       >
-        <img
-          key={image.id}
-          src={api.mediaUrl(image.mediaKey, "full")}
-          alt={caption ?? image.originalName}
-          className="max-h-full max-w-full select-none object-contain transition-transform duration-75 motion-reduce:transition-none"
-          style={
-            drag
-              ? { transform: `translate(${drag.dx}px, ${drag.dy}px)`, opacity: drag.dy > 40 ? 0.7 : 1 }
-              : undefined
-          }
-          draggable={false}
-        />
+        {image.contentType.startsWith("video/") ? (
+          <video
+            key={image.id}
+            src={api.mediaUrl(image.mediaKey)}
+            controls
+            autoPlay
+            playsInline
+            preload="metadata"
+            aria-label={caption ?? image.originalName}
+            className="max-h-full max-w-full"
+          />
+        ) : (
+          <img
+            key={image.id}
+            src={api.mediaUrl(image.mediaKey, "full")}
+            alt={caption ?? image.originalName}
+            className="max-h-full max-w-full select-none object-contain transition-transform duration-75 motion-reduce:transition-none"
+            style={
+              drag
+                ? { transform: `translate(${drag.dx}px, ${drag.dy}px)`, opacity: drag.dy > 40 ? 0.7 : 1 }
+                : undefined
+            }
+            draggable={false}
+          />
+        )}
         {index > 0 && (
           <button
             onClick={prev}

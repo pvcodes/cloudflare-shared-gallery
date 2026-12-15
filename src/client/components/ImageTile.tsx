@@ -21,7 +21,8 @@ export default function ImageTile({
   selectable?: boolean;
   selected?: boolean;
 }) {
-  const [loaded, setLoaded] = useState(false);
+  const isVideo = image.contentType.startsWith("video/");
+  const [loaded, setLoaded] = useState(isVideo);
 
   const alt = image.caption ?? image.originalName;
   const since = getSessionSince();
@@ -43,18 +44,24 @@ export default function ImageTile({
       {!loaded && (
         <div className="absolute inset-0 animate-pulse bg-stone-800/80" aria-hidden />
       )}
-      <img
-        src={mediaUrl(image.mediaKey, "thumb")}
-        srcSet={mediaSrcSet(image.mediaKey)}
-        sizes={TILE_SIZES}
-        alt={alt}
-        loading="lazy"
-        decoding="async"
-        onLoad={() => setLoaded(true)}
-        className={`h-full w-full object-cover transition-[opacity,transform] duration-300 motion-reduce:transition-none ${
-          loaded ? "opacity-100" : "opacity-0"
-        } ${selected ? "scale-95" : "group-hover:scale-[1.03]"}`}
-      />
+      {isVideo ? (
+        <div className="absolute inset-0 flex items-center justify-center bg-stone-800 text-xs font-semibold tracking-widest text-stone-300">
+          VIDEO
+        </div>
+      ) : (
+        <img
+          src={mediaUrl(image.mediaKey, "thumb")}
+          srcSet={mediaSrcSet(image.mediaKey)}
+          sizes={TILE_SIZES}
+          alt={alt}
+          loading="lazy"
+          decoding="async"
+          onLoad={() => setLoaded(true)}
+          className={`h-full w-full object-cover transition-[opacity,transform] duration-300 motion-reduce:transition-none ${
+            loaded ? "opacity-100" : "opacity-0"
+          } ${selected ? "scale-95" : "group-hover:scale-[1.03]"}`}
+        />
+      )}
       {isNew && (
         <span
           className="absolute left-2 top-2 h-2.5 w-2.5 rounded-full bg-amber-400 shadow-[0_0_0_3px_rgba(12,10,9,0.6)]"

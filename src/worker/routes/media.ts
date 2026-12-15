@@ -2,9 +2,9 @@ import type { Ctx, Router } from "../router";
 import { error } from "../lib/json";
 
 /**
- * Gated image byte serving.
+ * Gated media byte serving.
  *
- *   GET /media/:key           — stream the original from R2 (full-res download)
+ *   GET /media/:key           — stream the original from R2 (including video ranges)
  *   GET /media/:key?v=thumb   — 480w variant  (grid tiles)
  *   GET /media/:key?v=full    — 1600w variant (lightbox)
  *
@@ -40,15 +40,51 @@ async function serve(ctx: Ctx): Promise<Response> {
 }
 
 async function serveOriginal(ctx: Ctx, key: string): Promise<Response> {
-  const obj = await ctx.env.BUCKET.get(key);
+  const rangeHeader = ctx.req.headers.get("Range");
+  const metadata = rangeHeader ? await ctx.env.BUCKET.head(key) : null;
+  if (rangeHeader && !metadata) return error("Not found", 404);
+  const range = rangeHeader ? parseRange(rangeHeader, metadata!.size) : null;
+  if (rangeHeader && !range) {
+    return new Response(null, {
+      status: 416,
+      headers: { "Content-Range": `bytes */${metadata!.size}`, "Accept-Ranges": "bytes" },
+    });
+  }
+
+  const obj = await ctx.env.BUCKET.get(key, range ? { range } : undefined);
   if (!obj) return error("Not found", 404);
   const headers = new Headers();
   obj.writeHttpMetadata(headers);
   headers.set("etag", obj.httpEtag);
+  headers.set("Accept-Ranges", "bytes");
   // Originals are immutable (keys are unique per upload) but session-gated,
   // so only the browser's private cache may store them.
   headers.set("Cache-Control", "private, max-age=31536000, immutable");
+  if (range) {
+    headers.set("Content-Range", `bytes ${range.offset}-${range.offset + range.length - 1}/${metadata!.size}`);
+    headers.set("Content-Length", String(range.length));
+    return new Response(obj.body, { status: 206, headers });
+  }
+  headers.set("Content-Length", String(obj.size));
   return new Response(obj.body, { headers });
+}
+
+function parseRange(header: string, size: number): { offset: number; length: number } | null {
+  const match = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
+  if (!match || (!match[1] && !match[2])) return null;
+  const start = match[1] ? Number(match[1]) : null;
+  const end = match[2] ? Number(match[2]) : null;
+  if (start !== null && (!Number.isSafeInteger(start) || start < 0)) return null;
+  if (end !== null && (!Number.isSafeInteger(end) || end < 0)) return null;
+  if (size <= 0) return null;
+  if (start === null) {
+    const suffix = end!;
+    if (suffix === 0) return null;
+    return { offset: Math.max(0, size - suffix), length: Math.min(size, suffix) };
+  }
+  if (start >= size || (end !== null && end < start)) return null;
+  const last = Math.min(end ?? size - 1, size - 1);
+  return { offset: start, length: last - start + 1 };
 }
 
 /**
