@@ -1,6 +1,7 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "shared-gallery",
+  "workers_dev": false,
   "main": "src/worker/index.ts",
   "compatibility_date": "2026-07-08",
   // assets.directory is intentionally omitted: @cloudflare/vite-plugin infers it
@@ -22,6 +23,9 @@
     }
   ],
   "images": { "binding": "IMAGES" },
+  "routes": [
+    { "pattern": "gallery.pvcodes.in", "custom_domain": true }
+  ],
   "vars": { "SESSION_TTL_DAYS": "30" },
   "observability": { "enabled": true }
 }
