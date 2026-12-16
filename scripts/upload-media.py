@@ -90,14 +90,21 @@ def image_dims(path: pathlib.Path) -> tuple[int | None, int | None]:
 
 
 def make_playback(src: pathlib.Path, out: pathlib.Path) -> None:
-    cmd = (
-        f"ffmpeg -y -i {shlex.quote(str(src))} "
-        "-vf \"scale='min(1920,iw)':'min(1080,ih)':force_original_aspect_ratio=decrease\" "
-        "-c:v libx264 -preset slow -crf 23 -profile:v high -level 4.1 "
-        "-c:a aac -b:a 128k -ac 2 -movflags +faststart "
-        f"{shlex.quote(str(out))}"
-    )
-    run(cmd, capture=False)
+    vf = "scale='min(1920,iw)':'min(1080,ih)':force_original_aspect_ratio=decrease"
+    base = f"ffmpeg -y -i {shlex.quote(str(src))} -vf \"{vf}\" -map 0:v:0 -map 0:a? -c:v libx264 -preset slow -crf 23 -profile:v high -level 4.1 -movflags +faststart"
+    # Try with audio, then without audio (some files have broken/missing audio streams).
+    cmds = [
+        base + f" -c:a aac -b:a 128k -ac 2 {shlex.quote(str(out))}",
+        base + f" -an {shlex.quote(str(out))}",
+    ]
+    last = None
+    for cmd in cmds:
+        last = run(cmd, check=False, capture=True)
+        if last.returncode == 0 and out.exists() and out.stat().st_size > 0:
+            return
+    if last:
+        sys.stderr.write((last.stderr or '')[-2000:] + "\n")
+    raise SystemExit("ffmpeg failed to create playback rendition")
 
 
 def wrangler_base(env_cfg: dict) -> str:
