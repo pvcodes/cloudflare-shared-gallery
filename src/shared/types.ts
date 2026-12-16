@@ -87,3 +87,19 @@ export interface ApiUpdates {
   /** Newest photo timestamp overall; the client's next watermark. */
   latestCreatedAt: number | null;
 }
+
+export interface ApiStorageScan {
+  scannedAt: number;
+  d1Images: number;
+  d1VideoThumbnails: number;
+  r2Objects: number;
+  /** R2 object keys with no matching D1 image/thumbnail record (sample). */
+  orphanR2Keys: string[];
+  orphanR2Count: number;
+  /** D1 image keys whose R2 object is missing (sample). */
+  missingImageKeys: string[];
+  missingImageCount: number;
+  /** D1 thumbnail keys whose R2 object is missing (sample). */
+  missingThumbnailKeys: string[];
+  missingThumbnailCount: number;
+}

@@ -1,11 +1,12 @@
 import type { Ctx, Router } from "../router";
 import { error, json } from "../lib/json";
 import { purgeExpiredDeletions } from "../db/queries";
-import type { ApiStats } from "../../shared/types";
+import type { ApiStats, ApiStorageScan } from "../../shared/types";
 
 export function registerStatsRoutes(router: Router): void {
   router.get("/api/stats", stats);
   router.get("/api/updates", updates);
+  router.post("/api/storage/scan", scan);
 }
 
 /**
@@ -67,6 +68,57 @@ async function stats(ctx: Ctx): Promise<Response> {
     videoCount: row?.video_count ?? 0,
     contributorCount: row?.contributor_count ?? 0,
     bytesUsed: row?.bytes_used ?? 0,
+  };
+  return json(body);
+}
+
+/**
+ * POST /api/storage/scan — compare R2 objects against D1 records and report
+ * orphan blobs (in R2, no DB row) and missing blobs (DB row, no R2 object).
+ * Read-only: it never deletes or mutates storage.
+ */
+async function scan(ctx: Ctx): Promise<Response> {
+  const r2Keys = new Set<string>();
+  let cursor: string | undefined;
+  do {
+    const listed = await ctx.env.BUCKET.list({ cursor, limit: 1000 });
+    for (const obj of listed.objects) r2Keys.add(obj.key);
+    cursor = listed.truncated ? (listed.cursor as string | undefined) : undefined;
+  } while (cursor);
+
+  const imageRows = await ctx.env.DB.prepare("SELECT r2_key FROM images").all<{ r2_key: string }>();
+  const thumbRows = await ctx.env.DB.prepare("SELECT r2_key FROM video_thumbnails").all<{ r2_key: string }>();
+
+  const dbKeys = new Set<string>();
+  const imageKeys: string[] = [];
+  for (const r of imageRows.results) {
+    dbKeys.add(r.r2_key);
+    imageKeys.push(r.r2_key);
+  }
+  const thumbKeys: string[] = [];
+  for (const r of thumbRows.results) {
+    dbKeys.add(r.r2_key);
+    thumbKeys.push(r.r2_key);
+  }
+
+  const orphanR2Keys: string[] = [];
+  for (const k of r2Keys) {
+    if (!dbKeys.has(k)) orphanR2Keys.push(k);
+  }
+  const missingImageKeys = imageKeys.filter((k) => !r2Keys.has(k));
+  const missingThumbnailKeys = thumbKeys.filter((k) => !r2Keys.has(k));
+
+  const body: ApiStorageScan = {
+    scannedAt: Date.now(),
+    d1Images: imageKeys.length,
+    d1VideoThumbnails: thumbKeys.length,
+    r2Objects: r2Keys.size,
+    orphanR2Keys: orphanR2Keys.slice(0, 100),
+    orphanR2Count: orphanR2Keys.length,
+    missingImageKeys: missingImageKeys.slice(0, 100),
+    missingImageCount: missingImageKeys.length,
+    missingThumbnailKeys: missingThumbnailKeys.slice(0, 100),
+    missingThumbnailCount: missingThumbnailKeys.length,
   };
   return json(body);
 }

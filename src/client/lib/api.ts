@@ -4,6 +4,7 @@ import type {
   ApiImage,
   ApiImageDetail,
   ApiStats,
+  ApiStorageScan,
   ApiUpdates,
   ImageFilter,
   Paginated,
@@ -103,6 +104,10 @@ export function getStats(): Promise<ApiStats> {
 
 export function getUpdates(since: number): Promise<ApiUpdates> {
   return request("GET", `/api/updates?since=${since}`);
+}
+
+export function scanStorage(): Promise<ApiStorageScan> {
+  return request("POST", "/api/storage/scan");
 }
 
 export function getImage(id: string): Promise<ApiImageDetail> {
