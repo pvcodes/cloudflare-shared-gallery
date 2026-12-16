@@ -286,9 +286,8 @@ export default function Lightbox({
         {image.contentType.startsWith("video/") ? (
           <video
             key={image.id}
-            src={api.mediaUrl(image.mediaKey)}
+            src={api.mediaUrl(image.playbackKey ?? image.mediaKey)}
             controls
-            autoPlay
             playsInline
             preload="metadata"
             aria-label={caption ?? image.originalName}

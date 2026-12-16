@@ -46,7 +46,12 @@ export default function ImageTile({
         <div className="absolute inset-0 animate-pulse bg-stone-800/80" aria-hidden />
       )}
       {isVideo ? (
-        <VideoThumbnail imageId={image.id} mediaKey={image.mediaKey} className="absolute inset-0" />
+        <VideoThumbnail
+          imageId={image.id}
+          mediaKey={image.mediaKey}
+          playbackKey={image.playbackKey}
+          className="absolute inset-0"
+        />
       ) : (
         <img
           src={mediaUrl(image.mediaKey, "thumb")}

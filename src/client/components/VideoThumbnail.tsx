@@ -5,10 +5,12 @@ import { mediaUrl } from "../lib/api";
 export default function VideoThumbnail({
   imageId,
   mediaKey,
+  playbackKey,
   className = "",
 }: {
   imageId: string;
   mediaKey: string;
+  playbackKey?: string | null;
   className?: string;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -65,7 +67,7 @@ export default function VideoThumbnail({
     };
 
     const load = () => {
-      video.src = mediaUrl(mediaKey);
+      video.src = mediaUrl(playbackKey ?? mediaKey);
       video.load();
     };
 
@@ -101,7 +103,7 @@ export default function VideoThumbnail({
       video.removeEventListener("seeked", capture);
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [cacheMiss, imageId, mediaKey]);
+  }, [cacheMiss, imageId, mediaKey, playbackKey]);
 
   return (
     <div ref={containerRef} className={`overflow-hidden bg-stone-800 ${className}`}>

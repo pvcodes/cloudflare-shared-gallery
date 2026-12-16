@@ -93,6 +93,19 @@ function inferContentType(key: string, header: string | undefined): string | nul
   return null;
 }
 
+/** Playback renditions follow `<name>.playback.<ext>` (or legacy `_playback.`). */
+function playbackOriginalKey(key: string): string | null {
+  const m = /^(.*)\.playback(\.[a-z0-9]+)$/i.exec(key);
+  if (m) return `${m[1]}${m[2]}`;
+  const legacy = /^(.*)_playback(\.[a-z0-9]+)$/i.exec(key);
+  if (legacy) return `${legacy[1]}${legacy[2]}`;
+  return null;
+}
+
+function isPlaybackKey(key: string): boolean {
+  return playbackOriginalKey(key) !== null;
+}
+
 function idFromKey(key: string): string {
   const base = key.split("/").pop() ?? key;
   const m = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.[a-z0-9]+$/i.exec(base);
@@ -119,14 +132,21 @@ async function scan(ctx: Ctx): Promise<Response> {
     cursor = listed.truncated ? (listed.cursor as string | undefined) : undefined;
   } while (cursor);
 
-  const imageRows = await ctx.env.DB.prepare("SELECT r2_key FROM images").all<{ r2_key: string }>();
+  const imageRows = await ctx.env.DB
+    .prepare("SELECT id, r2_key, playback_r2_key FROM images")
+    .all<{ id: string; r2_key: string; playback_r2_key: string | null }>();
   const thumbRows = await ctx.env.DB.prepare("SELECT r2_key FROM video_thumbnails").all<{ r2_key: string }>();
 
   const dbKeys = new Set<string>();
   const imageKeys: string[] = [];
+  const playbackByOriginal = new Map<string, string>();
   for (const r of imageRows.results) {
     dbKeys.add(r.r2_key);
     imageKeys.push(r.r2_key);
+    if (r.playback_r2_key) {
+      dbKeys.add(r.playback_r2_key);
+      playbackByOriginal.set(r.r2_key, r.playback_r2_key);
+    }
   }
   const thumbKeys: string[] = [];
   for (const r of thumbRows.results) {
@@ -140,9 +160,45 @@ async function scan(ctx: Ctx): Promise<Response> {
   }
 
   const imported: string[] = [];
+  const importedMedia: Array<{ id: string; r2Key: string; contentType: string }> = [];
   if (shouldImport) {
     for (const key of orphanR2Keys) {
       if (key.startsWith("video-thumbnails/")) continue;
+
+      // Link playback renditions to their original image row instead of importing as media.
+      const originalForPlayback = playbackOriginalKey(key);
+      if (originalForPlayback) {
+        let originalRow = await ctx.env.DB
+          .prepare("SELECT id, r2_key, playback_r2_key FROM images WHERE r2_key = ? LIMIT 1")
+          .bind(originalForPlayback)
+          .first<{ id: string; r2_key: string; playback_r2_key: string | null }>();
+
+        // Fallback: original may have a different extension (e.g. foo.mov -> foo.playback.mp4).
+        if (!originalRow) {
+          const base = key.replace(/\.playback\.[a-z0-9]+$/i, "").replace(/_playback\.[a-z0-9]+$/i, "");
+          const { results } = await ctx.env.DB
+            .prepare(
+              "SELECT id, r2_key, playback_r2_key FROM images WHERE r2_key LIKE ? LIMIT 5",
+            )
+            .bind(`${base}.%`)
+            .all<{ id: string; r2_key: string; playback_r2_key: string | null }>();
+          originalRow =
+            results.find((r) => !isPlaybackKey(r.r2_key) && r.r2_key !== key) ?? null;
+        }
+
+        if (originalRow && !originalRow.playback_r2_key) {
+          await ctx.env.DB
+            .prepare("UPDATE images SET playback_r2_key = ?, updated_at = ? WHERE id = ?")
+            .bind(key, Date.now(), originalRow.id)
+            .run();
+          dbKeys.add(key);
+          playbackByOriginal.set(originalRow.r2_key, key);
+        } else if (originalRow?.playback_r2_key === key) {
+          dbKeys.add(key);
+        }
+        continue;
+      }
+
       const head = await ctx.env.BUCKET.head(key);
       if (!head || head.size === 0) continue;
       const contentType = inferContentType(key, head.httpMetadata?.contentType);
@@ -182,10 +238,24 @@ async function scan(ctx: Ctx): Promise<Response> {
         }
       }
 
+      // If a playback rendition was uploaded before the original, link it.
+      let playbackKey: string | null = null;
+      if (VIDEO_TYPES.has(contentType)) {
+        const base = key.replace(/\.[a-z0-9]+$/i, "");
+        for (const ext of [".mp4", ".webm", ".mov", ".m4v"]) {
+          const candidate = `${base}.playback${ext}`;
+          if (r2Keys.has(candidate)) {
+            playbackKey = candidate;
+            break;
+          }
+        }
+      }
+
       const now = Date.now();
       await insertImage(ctx.env.DB, {
         id,
         r2Key: key,
+        playbackR2Key: playbackKey,
         originalName: nameFromKey(key),
         contentType,
         sizeBytes: head.size,
@@ -197,8 +267,13 @@ async function scan(ctx: Ctx): Promise<Response> {
         createdAt: head.uploaded instanceof Date ? head.uploaded.getTime() : now,
       });
       imported.push(key);
+      importedMedia.push({ id, r2Key: key, contentType });
       dbKeys.add(key);
       imageKeys.push(key);
+      if (playbackKey) {
+        dbKeys.add(playbackKey);
+        playbackByOriginal.set(key, playbackKey);
+      }
     }
   }
 
@@ -220,6 +295,7 @@ async function scan(ctx: Ctx): Promise<Response> {
     missingThumbnailCount: missingThumbnailKeys.length,
     importedKeys: imported.slice(0, 100),
     importedCount: imported.length,
+    importedMedia: importedMedia.slice(0, 100),
   };
   return json(body);
 }

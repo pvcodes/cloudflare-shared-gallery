@@ -5,8 +5,10 @@
 
 export interface ApiImage {
   id: string;
-  /** R2 object key; image bytes live at /media/{mediaKey}. */
+  /** R2 object key for the original file (download/archive). */
   mediaKey: string;
+  /** Optional smaller video rendition for browser playback. */
+  playbackKey: string | null;
   originalName: string;
   contentType: string;
   sizeBytes: number;
@@ -105,4 +107,6 @@ export interface ApiStorageScan {
   /** Orphan R2 objects imported into D1 during this scan (sample). */
   importedKeys: string[];
   importedCount: number;
+  /** Imported media (sample) so the client can finish post-import work (e.g. video thumbs). */
+  importedMedia: Array<{ id: string; r2Key: string; contentType: string }>;
 }

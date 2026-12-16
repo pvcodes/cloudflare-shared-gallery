@@ -10,6 +10,7 @@ import type {
 interface ImageRow {
   id: string;
   r2_key: string;
+  playback_r2_key: string | null;
   original_name: string;
   content_type: string;
   size_bytes: number;
@@ -48,6 +49,7 @@ export function rowToImage(row: ImageRow): ApiImage {
   return {
     id: row.id,
     mediaKey: row.r2_key,
+    playbackKey: row.playback_r2_key ?? null,
     originalName: row.original_name,
     contentType: row.content_type,
     sizeBytes: row.size_bytes,
@@ -120,6 +122,7 @@ export function clampLimit(raw: string | null, fallback = 60, max = 120): number
 export interface NewImage {
   id: string;
   r2Key: string;
+  playbackR2Key?: string | null;
   originalName: string;
   contentType: string;
   sizeBytes: number;
@@ -134,12 +137,13 @@ export interface NewImage {
 export async function insertImage(db: D1Database, img: NewImage): Promise<void> {
   await db
     .prepare(
-      `INSERT INTO images (id, r2_key, original_name, content_type, size_bytes, width, height, caption, uploaded_by, taken_at, camera, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)`,
+      `INSERT INTO images (id, r2_key, playback_r2_key, original_name, content_type, size_bytes, width, height, caption, uploaded_by, taken_at, camera, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)`,
     )
     .bind(
       img.id,
       img.r2Key,
+      img.playbackR2Key ?? null,
       img.originalName,
       img.contentType,
       img.sizeBytes,
@@ -289,11 +293,14 @@ export async function listDeletedImages(db: D1Database): Promise<ApiImage[]> {
 export async function purgeExpiredDeletions(db: D1Database, bucket: R2Bucket, now: number): Promise<number> {
   const cutoff = now - PURGE_AFTER_MS;
   const { results } = await db
-    .prepare(`SELECT id, r2_key FROM images WHERE deleted_at IS NOT NULL AND deleted_at < ? LIMIT 50`)
+    .prepare(
+      `SELECT id, r2_key, playback_r2_key FROM images WHERE deleted_at IS NOT NULL AND deleted_at < ? LIMIT 50`,
+    )
     .bind(cutoff)
-    .all<{ id: string; r2_key: string }>();
+    .all<{ id: string; r2_key: string; playback_r2_key: string | null }>();
   if (results.length === 0) return 0;
-  await bucket.delete(results.map((r) => r.r2_key));
+  const keys = results.flatMap((r) => (r.playback_r2_key ? [r.r2_key, r.playback_r2_key] : [r.r2_key]));
+  await bucket.delete(keys);
   const placeholders = results.map(() => "?").join(", ");
   await db
     .prepare(`DELETE FROM images WHERE id IN (${placeholders})`)
