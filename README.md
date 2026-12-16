@@ -17,12 +17,16 @@ Cloudflare Images produces thumbnails on demand.
 - Everything attributed: see who uploaded or tagged each photo
 - Offline-capable installable PWA; originals stored byte-identical, metadata intact
 
+## Fork additions
+
+- **Video thumbnail previews:** video uploads can have a browser-generated JPEG frame cached via `POST /api/images/:id/video-thumbnail`, stored in R2 and tracked in D1 (`video_thumbnails` migration), then served as the grid thumbnail for video items.
+
 ## Getting started
 
 You need Node 20+, npm, and a Cloudflare account (free).
 
 ```sh
-git clone https://github.com/Zesty0wl/cloudflare-shared-gallery
+git clone https://github.com/pvcodes/cloudflare-shared-gallery
 cd cloudflare-shared-gallery
 npm install
 npx wrangler login
