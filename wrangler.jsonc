@@ -38,7 +38,7 @@
         "run_worker_first": ["/api/*", "/media/*"]
       },
       "r2_buckets": [
-        { "binding": "BUCKET", "bucket_name": "personal-media" }
+        { "binding": "BUCKET", "bucket_name": "personal-media", "remote": true }
       ],
       "d1_databases": [
         {

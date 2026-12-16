@@ -51,6 +51,8 @@ export interface ApiCollection {
   memberCount: number;
   /** Explicit cover, falling back to the most recently added member. */
   cover: ApiImage | null;
+  /** Additional cached video frames used to build a layered video collection cover. */
+  previewImages: ApiImage[];
 }
 
 export interface ApiCollectionDetail extends ApiCollection {
@@ -71,13 +73,12 @@ export interface ApiError {
 }
 
 export interface ApiStats {
-  imageCount: number;
+  photoCount: number;
+  videoCount: number;
   /** Distinct attribution names across uploads, tagging, and collections. */
   contributorCount: number;
-  /** Sum of stored original sizes (the R2 bucket holds originals only). */
+  /** Indexed originals plus cached video thumbnail objects, in bytes. */
   bytesUsed: number;
-  /** Free-plan R2 allowance. */
-  bytesLimit: number;
 }
 
 export interface ApiUpdates {

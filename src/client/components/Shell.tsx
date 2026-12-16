@@ -12,7 +12,7 @@ import UploadTray from "./UploadTray";
 import OfflineBanner from "./OfflineBanner";
 import DropZone from "./DropZone";
 import DisplayNamePrompt from "./DisplayNamePrompt";
-import BzwrdCredit from "./BzwrdCredit";
+import PvcodesCredit from "./PvcodesCredit";
 import FooterStats from "./FooterStats";
 import { IconMarkGithub, IconPlus } from "./icons";
 
@@ -130,7 +130,7 @@ export default function Shell({
           <span className="text-stone-700" aria-hidden>
             ·
           </span>
-          <BzwrdCredit />
+          <PvcodesCredit />
         </div>
       </footer>
 

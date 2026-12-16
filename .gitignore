@@ -7,3 +7,4 @@ dist/
 worker-configuration.d.ts
 *.log
 .DS_Store
+.dual-graph/

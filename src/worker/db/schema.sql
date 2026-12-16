@@ -40,6 +40,15 @@ CREATE TABLE image_collections (
   PRIMARY KEY (image_id, collection_id)
 );
 
+-- Video preview JPEGs live in R2; SQLite stores the cached object key.
+CREATE TABLE video_thumbnails (
+  image_id     TEXT PRIMARY KEY REFERENCES images(id) ON DELETE CASCADE,
+  r2_key       TEXT NOT NULL UNIQUE,
+  content_type TEXT NOT NULL DEFAULT 'image/jpeg',
+  size_bytes   INTEGER NOT NULL,
+  created_at   INTEGER NOT NULL
+);
+
 -- login_attempts: lightweight D1-backed throttle for the shared-password login
 CREATE TABLE login_attempts (
   ip              TEXT NOT NULL,

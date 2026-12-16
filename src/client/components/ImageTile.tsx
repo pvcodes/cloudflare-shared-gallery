@@ -4,6 +4,7 @@ import { mediaSrcSet, mediaUrl } from "../lib/api";
 import { getSessionSince } from "../lib/lastSeen";
 import { getStoredDisplayName } from "../lib/user";
 import { IconCheck } from "./icons";
+import VideoThumbnail from "./VideoThumbnail";
 
 /** Sizes hint matching the grid's column breakpoints. */
 export const TILE_SIZES =
@@ -45,9 +46,7 @@ export default function ImageTile({
         <div className="absolute inset-0 animate-pulse bg-stone-800/80" aria-hidden />
       )}
       {isVideo ? (
-        <div className="absolute inset-0 flex items-center justify-center bg-stone-800 text-xs font-semibold tracking-widest text-stone-300">
-          VIDEO
-        </div>
+        <VideoThumbnail imageId={image.id} mediaKey={image.mediaKey} className="absolute inset-0" />
       ) : (
         <img
           src={mediaUrl(image.mediaKey, "thumb")}

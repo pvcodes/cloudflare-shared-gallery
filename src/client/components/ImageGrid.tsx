@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { Fragment, useEffect, useRef } from "react";
 import type { ApiImage } from "../../shared/types";
 import ImageTile from "./ImageTile";
 
@@ -43,15 +43,38 @@ export default function ImageGrid({
   return (
     <>
       <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 2xl:grid-cols-6">
-        {images.map((image, i) => (
-          <ImageTile
-            key={image.id}
-            image={image}
-            onPress={(opts) => onTilePress(i, opts)}
-            selectable={selectable}
-            selected={selectedIds?.has(image.id) ?? false}
-          />
-        ))}
+        {images.map((image, i) => {
+          const date = image.takenAt === null ? null : new Date(image.takenAt);
+          const monthKey = date ? `${date.getFullYear()}-${date.getMonth()}` : "unknown";
+          const previous = i > 0 ? images[i - 1] : null;
+          const previousDate = previous?.takenAt === null || !previous
+            ? null
+            : new Date(previous.takenAt);
+          const previousMonthKey = previousDate
+            ? `${previousDate.getFullYear()}-${previousDate.getMonth()}`
+            : previous
+              ? "unknown"
+              : null;
+          const startsMonth = monthKey !== previousMonthKey;
+
+          return (
+            <Fragment key={image.id}>
+              {startsMonth && (
+                <h2 className="col-span-full px-1 pb-1 pt-4 text-sm font-medium text-stone-400 first:pt-2">
+                  {date
+                    ? date.toLocaleDateString(undefined, { month: "long", year: "numeric" })
+                    : "Date unknown"}
+                </h2>
+              )}
+              <ImageTile
+                image={image}
+                onPress={(opts) => onTilePress(i, opts)}
+                selectable={selectable}
+                selected={selectedIds?.has(image.id) ?? false}
+              />
+            </Fragment>
+          );
+        })}
         {loading &&
           images.length === 0 &&
           Array.from({ length: 12 }, (_, i) => (

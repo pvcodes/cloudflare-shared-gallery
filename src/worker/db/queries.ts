@@ -42,6 +42,8 @@ type CollectionListRow = CollectionRow & {
   effective_cover_id: string | null;
 };
 
+type CollectionPreviewImageRow = ImageRow & { collection_id: string; preview_order: number };
+
 export function rowToImage(row: ImageRow): ApiImage {
   return {
     id: row.id,
@@ -75,18 +77,20 @@ function rowToCollection(row: CollectionListRow, cover: ApiImage | null): ApiCol
     updatedAt: row.updated_at,
     memberCount: row.member_count,
     cover,
+    previewImages: [],
   };
 }
 
 /* ------------------------------ pagination ------------------------------ */
 
 interface CursorPayload {
-  t: number; // created_at of the last item
+  t: number | null; // embedded capture timestamp; nulls sort last
+  n: string; // original name tie-breaker
   i: string; // id of the last item (tiebreak)
 }
 
-export function encodeCursor(lastCreatedAt: number, lastId: string): string {
-  const payload: CursorPayload = { t: lastCreatedAt, i: lastId };
+export function encodeCursor(lastTakenAt: number | null, lastName: string, lastId: string): string {
+  const payload: CursorPayload = { t: lastTakenAt, n: lastName, i: lastId };
   return btoa(JSON.stringify(payload)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
 }
 
@@ -94,7 +98,11 @@ export function decodeCursor(cursor: string): CursorPayload | null {
   try {
     const b64 = cursor.replaceAll("-", "+").replaceAll("_", "/");
     const parsed = JSON.parse(atob(b64)) as CursorPayload;
-    if (typeof parsed.t !== "number" || typeof parsed.i !== "string") return null;
+    if (
+      (parsed.t !== null && typeof parsed.t !== "number") ||
+      typeof parsed.n !== "string" ||
+      typeof parsed.i !== "string"
+    ) return null;
     return parsed;
   } catch {
     return null;
@@ -183,14 +191,29 @@ export async function listImages(
     binds.push(opts.uploader);
   }
   if (after) {
-    where.push(`(i.created_at < ? OR (i.created_at = ? AND i.id < ?))`);
-    binds.push(after.t, after.t, after.i);
+    if (after.t === null) {
+      where.push(`i.taken_at IS NULL AND (
+        i.original_name COLLATE NOCASE > ? OR
+        (i.original_name COLLATE NOCASE = ? AND i.id > ?)
+      )`);
+      binds.push(after.n, after.n, after.i);
+    } else {
+      where.push(`(
+        i.taken_at IS NULL OR i.taken_at < ? OR
+        (i.taken_at = ? AND (
+          i.original_name COLLATE NOCASE > ? OR
+          (i.original_name COLLATE NOCASE = ? AND i.id > ?)
+        ))
+      )`);
+      binds.push(after.t, after.t, after.n, after.n, after.i);
+    }
   }
   binds.push(opts.limit + 1);
 
   const sql = `SELECT i.* FROM images i ${join}
      WHERE ${where.join(" AND ")}
-     ORDER BY i.created_at DESC, i.id DESC
+     ORDER BY (i.taken_at IS NULL) ASC, i.taken_at DESC,
+       i.original_name COLLATE NOCASE ASC, i.id ASC
      LIMIT ?`;
   const { results } = await db.prepare(sql).bind(...binds).all<ImageRow>();
   return paginate(results, opts.limit);
@@ -202,7 +225,7 @@ function paginate(rows: ImageRow[], limit: number): Paginated<ApiImage> {
   const last = page[page.length - 1];
   return {
     items: page.map(rowToImage),
-    cursor: hasMore && last ? encodeCursor(last.created_at, last.id) : null,
+    cursor: hasMore && last ? encodeCursor(last.taken_at, last.original_name, last.id) : null,
   };
 }
 
@@ -339,9 +362,39 @@ async function attachCovers(
       .all<ImageRow>();
     for (const row of results) covers.set(row.id, rowToImage(row));
   }
-  return rows.map((r) =>
+  const collections = rows.map((r) =>
     rowToCollection(r, r.effective_cover_id ? (covers.get(r.effective_cover_id) ?? null) : null),
   );
+  const videoCollectionIds = collections
+    .filter((collection) => collection.cover?.contentType.startsWith("video/"))
+    .map((collection) => collection.id);
+  if (videoCollectionIds.length > 0) {
+    const placeholders = videoCollectionIds.map(() => "?").join(", ");
+    const { results } = await db
+      .prepare(
+        `SELECT * FROM (
+           SELECT i.*, ic.collection_id,
+             ROW_NUMBER() OVER (PARTITION BY ic.collection_id ORDER BY i.created_at DESC, i.id) AS preview_order
+           FROM image_collections ic
+           JOIN images i ON i.id = ic.image_id
+           WHERE ic.collection_id IN (${placeholders})
+             AND i.deleted_at IS NULL AND i.content_type LIKE 'video/%'
+         ) WHERE preview_order <= 3
+         ORDER BY collection_id, preview_order`,
+      )
+      .bind(...videoCollectionIds)
+      .all<CollectionPreviewImageRow>();
+    const previews = new Map<string, ApiImage[]>();
+    for (const row of results) {
+      const items = previews.get(row.collection_id) ?? [];
+      items.push(rowToImage(row));
+      previews.set(row.collection_id, items);
+    }
+    for (const collection of collections) {
+      collection.previewImages = previews.get(collection.id) ?? [];
+    }
+  }
+  return collections;
 }
 
 export async function listCollections(db: D1Database): Promise<ApiCollection[]> {
@@ -439,15 +492,32 @@ export async function listCollectionImages(
   opts: { cursor: string | null; limit: number },
 ): Promise<Paginated<ApiImage>> {
   const after = opts.cursor ? decodeCursor(opts.cursor) : null;
-  const cursorWhere = after ? `AND (i.created_at < ?2 OR (i.created_at = ?2 AND i.id < ?3))` : "";
+  const binds: unknown[] = [collectionId];
+  let cursorWhere = "";
+  if (after?.t === null) {
+    cursorWhere = `AND i.taken_at IS NULL AND (
+      i.original_name COLLATE NOCASE > ? OR
+      (i.original_name COLLATE NOCASE = ? AND i.id > ?)
+    )`;
+    binds.push(after.n, after.n, after.i);
+  } else if (after) {
+    cursorWhere = `AND (
+      i.taken_at IS NULL OR i.taken_at < ? OR
+      (i.taken_at = ? AND (
+        i.original_name COLLATE NOCASE > ? OR
+        (i.original_name COLLATE NOCASE = ? AND i.id > ?)
+      ))
+    )`;
+    binds.push(after.t, after.t, after.n, after.n, after.i);
+  }
+  binds.push(opts.limit + 1);
   const sql = `SELECT i.* FROM images i
      JOIN image_collections ic ON ic.image_id = i.id
-     WHERE ic.collection_id = ?1 AND i.deleted_at IS NULL ${cursorWhere}
-     ORDER BY i.created_at DESC, i.id DESC
-     LIMIT ${after ? "?4" : "?2"}`;
-  const stmt = after
-    ? db.prepare(sql).bind(collectionId, after.t, after.i, opts.limit + 1)
-    : db.prepare(sql).bind(collectionId, opts.limit + 1);
+     WHERE ic.collection_id = ? AND i.deleted_at IS NULL ${cursorWhere}
+     ORDER BY (i.taken_at IS NULL) ASC, i.taken_at DESC,
+       i.original_name COLLATE NOCASE ASC, i.id ASC
+     LIMIT ?`;
+  const stmt = db.prepare(sql).bind(...binds);
   const { results } = await stmt.all<ImageRow>();
   return paginate(results, opts.limit);
 }

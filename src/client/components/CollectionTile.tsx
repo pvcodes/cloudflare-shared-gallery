@@ -1,6 +1,7 @@
 import type { ApiCollection } from "../../shared/types";
 import { mediaUrl } from "../lib/api";
 import { IconStack } from "./icons";
+import VideoThumbnail from "./VideoThumbnail";
 
 /**
  * Collection folder tile, drawn as a small pile of prints: two offset,
@@ -14,6 +15,9 @@ export default function CollectionTile({
   onOpen: () => void;
 }) {
   const cover = collection.cover;
+  const stackedVideos = cover?.contentType.startsWith("video/")
+    ? collection.previewImages.filter((image) => image.id !== cover.id).slice(0, 2)
+    : [];
   return (
     <button
       type="button"
@@ -24,16 +28,24 @@ export default function CollectionTile({
       <div className="relative aspect-square w-full">
         <div
           aria-hidden
-          className="absolute inset-1 -rotate-3 rounded-lg bg-stone-800 transition-transform duration-300 group-hover:-rotate-6 motion-reduce:transition-none"
-        />
+          className={`absolute rounded-lg bg-stone-800 ${stackedVideos.length > 0 ? "inset-x-1 top-0.5 bottom-0 -rotate-6" : "inset-1 -rotate-3 transition-transform duration-300 group-hover:-rotate-6 motion-reduce:transition-none"}`}
+        >
+          {stackedVideos[1] && (
+            <img src={mediaUrl(stackedVideos[1].mediaKey, "thumb")} alt="" className="h-full w-full rounded-lg object-cover" />
+          )}
+        </div>
         <div
           aria-hidden
-          className="absolute inset-1 rotate-2 rounded-lg bg-stone-700/80 transition-transform duration-300 group-hover:rotate-4 motion-reduce:transition-none"
-        />
-        <div className="absolute inset-0 overflow-hidden rounded-lg bg-stone-800 shadow-md">
+          className={`absolute rounded-lg bg-stone-700/80 ${stackedVideos.length > 0 ? "inset-x-1 top-1 bottom-0.5 rotate-3" : "inset-1 rotate-2 transition-transform duration-300 group-hover:rotate-4 motion-reduce:transition-none"}`}
+        >
+          {stackedVideos[0] && (
+            <img src={mediaUrl(stackedVideos[0].mediaKey, "thumb")} alt="" className="h-full w-full rounded-lg object-cover" />
+          )}
+        </div>
+        <div className={`absolute overflow-hidden rounded-lg bg-stone-800 shadow-md ${stackedVideos.length > 0 ? "inset-x-2 top-1 bottom-2" : "inset-0"}`}>
           {cover ? (
             cover.contentType.startsWith("video/") ? (
-              <div className="flex h-full items-center justify-center bg-stone-900 text-xs font-semibold tracking-widest text-stone-300">VIDEO</div>
+              <VideoThumbnail imageId={cover.id} mediaKey={cover.mediaKey} className="h-full w-full" />
             ) : <img
               src={mediaUrl(cover.mediaKey, "thumb")}
               alt=""

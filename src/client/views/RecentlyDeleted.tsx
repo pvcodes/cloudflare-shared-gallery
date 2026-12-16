@@ -4,6 +4,7 @@ import * as api from "../lib/api";
 import { emit } from "../lib/events";
 import EmptyState from "../components/EmptyState";
 import { IconTrash } from "../components/icons";
+import VideoThumbnail from "../components/VideoThumbnail";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const RECOVERY_DAYS = 30;
@@ -81,7 +82,7 @@ export default function RecentlyDeleted({ onBack }: { onBack: () => void }) {
           <li key={image.id} className="flex flex-col gap-1.5">
             <div className="relative aspect-square w-full overflow-hidden rounded-lg bg-stone-900">
               {image.contentType.startsWith("video/") ? (
-                <div className="flex h-full items-center justify-center bg-stone-800 text-xs font-semibold tracking-widest text-stone-300">VIDEO</div>
+                <VideoThumbnail imageId={image.id} mediaKey={image.mediaKey} className="h-full w-full opacity-60" />
               ) : <img
                 src={api.mediaUrl(image.mediaKey, "thumb")}
                 alt={image.caption ?? image.originalName}

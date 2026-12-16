@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { ApiError, login } from "../lib/api";
-import BzwrdCredit from "../components/BzwrdCredit";
+import PvcodesCredit from "../components/PvcodesCredit";
 
 export default function Login({ onSuccess }: { onSuccess: () => void }) {
   const [password, setPassword] = useState("");
@@ -73,7 +73,7 @@ export default function Login({ onSuccess }: { onSuccess: () => void }) {
         </form>
       </div>
       <div className="absolute bottom-6">
-        <BzwrdCredit />
+        <PvcodesCredit />
       </div>
     </div>
   );

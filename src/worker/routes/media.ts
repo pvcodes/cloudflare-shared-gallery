@@ -36,7 +36,52 @@ async function serve(ctx: Ctx): Promise<Response> {
   if (variantRaw !== "thumb" && variantRaw !== "full") {
     return error("Unknown variant; use v=thumb or v=full", 400);
   }
+  if (variantRaw === "thumb") {
+    const video = await ctx.env.DB.prepare(
+      `SELECT i.content_type, vt.r2_key AS thumbnail_key
+       FROM images i LEFT JOIN video_thumbnails vt ON vt.image_id = i.id
+       WHERE i.r2_key = ? AND i.deleted_at IS NULL LIMIT 1`,
+    )
+      .bind(key)
+      .first<{ content_type: string; thumbnail_key: string | null }>();
+    if (video?.content_type.startsWith("video/")) {
+      if (!video.thumbnail_key) return error("Video thumbnail is not cached", 404);
+      return serveCachedVideoThumbnail(ctx, key, video.thumbnail_key);
+    }
+  }
   return serveVariant(ctx, key, variantRaw);
+}
+
+async function serveCachedVideoThumbnail(
+  ctx: Ctx,
+  sourceKey: string,
+  thumbnailKey: string,
+): Promise<Response> {
+  const cacheUrl = new URL(ctx.url.origin);
+  cacheUrl.pathname = `/media/${encodeURIComponent(sourceKey)}`;
+  cacheUrl.searchParams.set("v", "thumb");
+  cacheUrl.searchParams.set("f", "video-jpeg");
+  const cacheKey = new Request(cacheUrl.toString(), { method: "GET" });
+  const cache = caches.default;
+  const cached = await cache.match(cacheKey);
+  if (cached) {
+    const hit = new Response(cached.body, cached);
+    hit.headers.set("X-Gallery-Cache", "hit");
+    return hit;
+  }
+
+  const object = await ctx.env.BUCKET.get(thumbnailKey);
+  if (!object) return error("Video thumbnail not found", 404);
+  const headers = new Headers();
+  object.writeHttpMetadata(headers);
+  headers.set("Content-Type", "image/jpeg");
+  headers.set("etag", object.httpEtag);
+  headers.set("Content-Length", String(object.size));
+  headers.set("Cache-Control", "private, max-age=31536000, immutable");
+  headers.set("X-Gallery-Cache", "miss");
+  const response = new Response(object.body, { headers });
+  ctx.exec.waitUntil(cache.put(cacheKey, response.clone()));
+  return response;
 }
 
 async function serveOriginal(ctx: Ctx, key: string): Promise<Response> {

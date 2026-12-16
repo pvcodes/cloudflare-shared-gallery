@@ -24,6 +24,7 @@ import type { ApiImageDetail, ImageFilter } from "../../shared/types";
 
 export function registerImageRoutes(router: Router): void {
   router.post("/api/images", upload);
+  router.post("/api/images/:id/video-thumbnail", cacheVideoThumbnail);
   router.get("/api/images", list);
   // Registered before :id so the literal path wins the match.
   router.get("/api/images/deleted", deletedList);
@@ -31,6 +32,46 @@ export function registerImageRoutes(router: Router): void {
   router.patch("/api/images/:id", patch);
   router.delete("/api/images/:id", remove);
   router.post("/api/images/:id/restore", restore);
+}
+
+/** Store a browser-generated video frame in R2 and its cache metadata in D1. */
+async function cacheVideoThumbnail(ctx: Ctx): Promise<Response> {
+  const image = await ctx.env.DB.prepare(
+    "SELECT content_type FROM images WHERE id = ? AND deleted_at IS NULL",
+  )
+    .bind(ctx.params.id)
+    .first<{ content_type: string }>();
+  if (!image || !image.content_type.startsWith("video/")) return error("Video not found", 404);
+
+  const contentType = (ctx.req.headers.get("Content-Type") ?? "").split(";")[0].trim().toLowerCase();
+  if (contentType !== "image/jpeg") return error("Thumbnail must be a JPEG", 415);
+  const declaredSize = Number(ctx.req.headers.get("Content-Length"));
+  if (!Number.isFinite(declaredSize) || declaredSize < 4 || declaredSize > 500_000) {
+    return error("Thumbnail must be between 4 bytes and 500 KB", 413);
+  }
+  const bytes = new Uint8Array(await ctx.req.arrayBuffer());
+  if (bytes.byteLength !== declaredSize || bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes[2] !== 0xff) {
+    return error("Invalid JPEG thumbnail", 400);
+  }
+
+  const thumbnailKey = `video-thumbnails/${ctx.params.id}.jpg`;
+  const now = Date.now();
+  await ctx.env.BUCKET.put(thumbnailKey, bytes, {
+    httpMetadata: { contentType: "image/jpeg", cacheControl: "private, max-age=31536000, immutable" },
+  });
+  await ctx.env.DB.prepare(
+    `INSERT INTO video_thumbnails (image_id, r2_key, content_type, size_bytes, created_at)
+     VALUES (?, ?, 'image/jpeg', ?, ?)
+     ON CONFLICT(image_id) DO UPDATE SET
+       r2_key = excluded.r2_key,
+       content_type = excluded.content_type,
+       size_bytes = excluded.size_bytes,
+       created_at = excluded.created_at`,
+  )
+    .bind(ctx.params.id, thumbnailKey, bytes.byteLength, now)
+    .run();
+
+  return json({ ok: true });
 }
 
 /**
