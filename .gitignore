@@ -8,3 +8,7 @@ worker-configuration.d.ts
 *.log
 .DS_Store
 .dual-graph/
+
+# Local/private config (keep a sample in git)
+wrangler.jsonc
+opencode.json
