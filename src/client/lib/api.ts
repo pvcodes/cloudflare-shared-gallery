@@ -106,8 +106,9 @@ export function getUpdates(since: number): Promise<ApiUpdates> {
   return request("GET", `/api/updates?since=${since}`);
 }
 
-export function scanStorage(): Promise<ApiStorageScan> {
-  return request("POST", "/api/storage/scan");
+export function scanStorage(importOrphans = true): Promise<ApiStorageScan> {
+  const q = importOrphans ? "?import=1" : "";
+  return request("POST", `/api/storage/scan${q}`);
 }
 
 export function getImage(id: string): Promise<ApiImageDetail> {

@@ -102,4 +102,7 @@ export interface ApiStorageScan {
   /** D1 thumbnail keys whose R2 object is missing (sample). */
   missingThumbnailKeys: string[];
   missingThumbnailCount: number;
+  /** Orphan R2 objects imported into D1 during this scan (sample). */
+  importedKeys: string[];
+  importedCount: number;
 }

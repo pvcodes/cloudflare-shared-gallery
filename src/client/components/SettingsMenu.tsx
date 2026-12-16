@@ -83,7 +83,7 @@ export default function SettingsMenu({ onLoggedOut }: { onLoggedOut: () => void 
             onClick={() => void runScan()}
             className="block w-full min-h-11 rounded-lg px-3 text-left text-sm text-stone-200 hover:bg-stone-800"
           >
-            Scan storage
+            Scan & import storage
           </button>
           <button
             onClick={() => {
@@ -114,7 +114,7 @@ export default function SettingsMenu({ onLoggedOut }: { onLoggedOut: () => void 
                 Close
               </button>
             </div>
-            {scanning && <p className="text-sm text-stone-400">Scanning R2 and D1...</p>}
+            {scanning && <p className="text-sm text-stone-400">Scanning R2 and D1, importing orphan media...</p>}
             {scanError && <p className="text-sm text-red-400">{scanError}</p>}
             {scanResult && (
               <div className="space-y-3 text-sm">
@@ -124,8 +124,14 @@ export default function SettingsMenu({ onLoggedOut }: { onLoggedOut: () => void 
                   <div>D1 video thumbs: <span className="font-medium text-stone-100">{scanResult.d1VideoThumbnails}</span></div>
                   <div>Scanned: <span className="font-medium text-stone-100">{new Date(scanResult.scannedAt).toLocaleString()}</span></div>
                 </div>
+                <p className={scanResult.importedCount > 0 ? "text-emerald-400" : "text-stone-300"}>
+                  Imported into D1: {scanResult.importedCount}
+                </p>
+                {scanResult.importedKeys.length > 0 && (
+                  <pre className="max-h-32 overflow-auto rounded-lg bg-stone-900 p-2 text-xs text-stone-400">{scanResult.importedKeys.join("\n")}</pre>
+                )}
                 <p className={scanResult.orphanR2Count > 0 ? "text-amber-400" : "text-emerald-400"}>
-                  Orphan R2 objects (no D1 record): {scanResult.orphanR2Count}
+                  Remaining orphan R2 objects: {scanResult.orphanR2Count}
                 </p>
                 {scanResult.orphanR2Keys.length > 0 && (
                   <pre className="max-h-32 overflow-auto rounded-lg bg-stone-900 p-2 text-xs text-stone-400">{scanResult.orphanR2Keys.join("\n")}</pre>
@@ -135,6 +141,9 @@ export default function SettingsMenu({ onLoggedOut }: { onLoggedOut: () => void 
                 </p>
                 {(scanResult.missingImageKeys.length > 0 || scanResult.missingThumbnailKeys.length > 0) && (
                   <pre className="max-h-32 overflow-auto rounded-lg bg-stone-900 p-2 text-xs text-stone-400">{[...scanResult.missingImageKeys, ...scanResult.missingThumbnailKeys].join("\n")}</pre>
+                )}
+                {scanResult.importedCount > 0 && (
+                  <p className="text-stone-400">Reload the gallery to see imported media.</p>
                 )}
                 {scanResult.orphanR2Count === 0 && scanResult.missingImageCount === 0 && scanResult.missingThumbnailCount === 0 && (
                   <p className="text-stone-400">No orphan or missing objects detected.</p>

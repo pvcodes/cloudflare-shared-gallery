@@ -1,6 +1,8 @@
 import type { Ctx, Router } from "../router";
 import { error, json } from "../lib/json";
-import { purgeExpiredDeletions } from "../db/queries";
+import { insertImage, purgeExpiredDeletions } from "../db/queries";
+import { extractDimensions, sniffImageType } from "../lib/imageMeta";
+import { parseExif, EXIF_SCAN_BYTES } from "../lib/exif";
 import type { ApiStats, ApiStorageScan } from "../../shared/types";
 
 export function registerStatsRoutes(router: Router): void {
@@ -72,12 +74,43 @@ async function stats(ctx: Ctx): Promise<Response> {
   return json(body);
 }
 
+const IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/gif", "image/webp", "image/avif"]);
+const VIDEO_TYPES = new Set(["video/mp4", "video/webm", "video/quicktime", "video/x-m4v"]);
+
+function inferContentType(key: string, header: string | undefined): string | null {
+  const h = (header ?? "").split(";")[0].trim().toLowerCase();
+  if (IMAGE_TYPES.has(h) || VIDEO_TYPES.has(h)) return h;
+  const lower = key.toLowerCase();
+  if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+  if (lower.endsWith(".png")) return "image/png";
+  if (lower.endsWith(".gif")) return "image/gif";
+  if (lower.endsWith(".webp")) return "image/webp";
+  if (lower.endsWith(".avif")) return "image/avif";
+  if (lower.endsWith(".mp4")) return "video/mp4";
+  if (lower.endsWith(".webm")) return "video/webm";
+  if (lower.endsWith(".mov")) return "video/quicktime";
+  if (lower.endsWith(".m4v")) return "video/x-m4v";
+  return null;
+}
+
+function idFromKey(key: string): string {
+  const base = key.split("/").pop() ?? key;
+  const m = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.[a-z0-9]+$/i.exec(base);
+  return m ? m[1].toLowerCase() : crypto.randomUUID();
+}
+
+function nameFromKey(key: string): string {
+  const base = key.split("/").pop() ?? key;
+  return base.slice(0, 200) || "media";
+}
+
 /**
- * POST /api/storage/scan — compare R2 objects against D1 records and report
- * orphan blobs (in R2, no DB row) and missing blobs (DB row, no R2 object).
- * Read-only: it never deletes or mutates storage.
+ * POST /api/storage/scan?import=1 — compare R2 objects against D1 records.
+ * Reports orphan blobs (in R2, no DB row) and missing blobs (DB row, no R2 object).
+ * When import=1, orphan media objects are imported into D1 so they appear in the gallery.
  */
 async function scan(ctx: Ctx): Promise<Response> {
+  const shouldImport = ctx.url.searchParams.get("import") === "1";
   const r2Keys = new Set<string>();
   let cursor: string | undefined;
   do {
@@ -105,6 +138,72 @@ async function scan(ctx: Ctx): Promise<Response> {
   for (const k of r2Keys) {
     if (!dbKeys.has(k)) orphanR2Keys.push(k);
   }
+
+  const imported: string[] = [];
+  if (shouldImport) {
+    for (const key of orphanR2Keys) {
+      if (key.startsWith("video-thumbnails/")) continue;
+      const head = await ctx.env.BUCKET.head(key);
+      if (!head || head.size === 0) continue;
+      const contentType = inferContentType(key, head.httpMetadata?.contentType);
+      if (!contentType) continue;
+
+      // For images, verify magic bytes when possible.
+      if (IMAGE_TYPES.has(contentType)) {
+        const headBytesObj = await ctx.env.BUCKET.get(key, { range: { offset: 0, length: 32 } });
+        const bytes = headBytesObj ? new Uint8Array(await headBytesObj.arrayBuffer()) : new Uint8Array(0);
+        const sniffed = sniffImageType(bytes);
+        if (sniffed && sniffed !== contentType) continue;
+      }
+
+      const id = idFromKey(key);
+      // Skip if this id already exists (e.g. key format differs but same image row).
+      const exists = await ctx.env.DB.prepare("SELECT 1 FROM images WHERE id = ? OR r2_key = ? LIMIT 1")
+        .bind(id, key)
+        .first();
+      if (exists) continue;
+
+      let width: number | null = null;
+      let height: number | null = null;
+      if (IMAGE_TYPES.has(contentType)) {
+        const dims = await extractDimensions(ctx.env, key);
+        width = dims?.width ?? null;
+        height = dims?.height ?? null;
+      }
+
+      let takenAt: number | null = null;
+      let camera: string | null = null;
+      if (contentType === "image/jpeg") {
+        const exifObj = await ctx.env.BUCKET.get(key, { range: { offset: 0, length: EXIF_SCAN_BYTES } });
+        if (exifObj) {
+          const exif = parseExif(new Uint8Array(await exifObj.arrayBuffer()));
+          takenAt = exif.takenAt;
+          camera = exif.camera;
+        }
+      }
+
+      const now = Date.now();
+      await insertImage(ctx.env.DB, {
+        id,
+        r2Key: key,
+        originalName: nameFromKey(key),
+        contentType,
+        sizeBytes: head.size,
+        width,
+        height,
+        uploadedBy: ctx.displayName ?? "storage-scan",
+        takenAt,
+        camera,
+        createdAt: head.uploaded instanceof Date ? head.uploaded.getTime() : now,
+      });
+      imported.push(key);
+      dbKeys.add(key);
+      imageKeys.push(key);
+    }
+  }
+
+  // Recompute missing after import (import doesn't create missing; harmless).
+  const remainingOrphans = orphanR2Keys.filter((k) => !dbKeys.has(k));
   const missingImageKeys = imageKeys.filter((k) => !r2Keys.has(k));
   const missingThumbnailKeys = thumbKeys.filter((k) => !r2Keys.has(k));
 
@@ -113,12 +212,14 @@ async function scan(ctx: Ctx): Promise<Response> {
     d1Images: imageKeys.length,
     d1VideoThumbnails: thumbKeys.length,
     r2Objects: r2Keys.size,
-    orphanR2Keys: orphanR2Keys.slice(0, 100),
-    orphanR2Count: orphanR2Keys.length,
+    orphanR2Keys: remainingOrphans.slice(0, 100),
+    orphanR2Count: remainingOrphans.length,
     missingImageKeys: missingImageKeys.slice(0, 100),
     missingImageCount: missingImageKeys.length,
     missingThumbnailKeys: missingThumbnailKeys.slice(0, 100),
     missingThumbnailCount: missingThumbnailKeys.length,
+    importedKeys: imported.slice(0, 100),
+    importedCount: imported.length,
   };
   return json(body);
 }
