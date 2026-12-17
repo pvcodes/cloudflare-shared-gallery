@@ -79,3 +79,38 @@ CREATE INDEX idx_images_deleted ON images(deleted_at) WHERE deleted_at IS NOT NU
 -- smaller browser-friendly MP4 (e.g. 1080p H.264 faststart) when available.
 ALTER TABLE images ADD COLUMN playback_r2_key TEXT;
 CREATE UNIQUE INDEX idx_images_playback_r2_key ON images(playback_r2_key) WHERE playback_r2_key IS NOT NULL;
+
+-- Migration 0006: content-addressable dedup for imported media.
+-- Every import computes SHA-256 of the file before upload; if a row with the
+-- same hash already exists, the upload is skipped instead of duplicating R2
+-- objects and D1 rows.
+ALTER TABLE images ADD COLUMN content_hash TEXT;
+CREATE UNIQUE INDEX idx_images_content_hash ON images(content_hash) WHERE content_hash IS NOT NULL;
+
+-- Migration 0007: public share links for media.
+-- A share is an unguessable token that grants read-only access to one or more
+-- images without a session. share_images is the source of truth for which
+-- images a token unlocks; shares.image_id is kept as the cover/first image.
+-- Shares can expire; expired shares are never served.
+-- Shares are soft-revoked by deleting the shares row (cascade removes share_images).
+CREATE TABLE shares (
+  id           TEXT PRIMARY KEY,
+  image_id     TEXT NOT NULL REFERENCES images(id) ON DELETE CASCADE,
+  token        TEXT NOT NULL UNIQUE,
+  expires_at   INTEGER,            -- epoch ms; null = never expires
+  created_at   INTEGER NOT NULL,
+  created_by   TEXT                -- attribution only, never authorization
+);
+CREATE INDEX idx_shares_token ON shares(token);
+CREATE INDEX idx_shares_image_id ON shares(image_id);
+
+-- Migration 0008: share multiple images under one token.
+CREATE TABLE share_images (
+  share_id   TEXT NOT NULL REFERENCES shares(id) ON DELETE CASCADE,
+  image_id   TEXT NOT NULL REFERENCES images(id) ON DELETE CASCADE,
+  added_at   INTEGER NOT NULL,
+  PRIMARY KEY (share_id, image_id)
+);
+CREATE INDEX idx_share_images_share_id ON share_images(share_id);
+CREATE INDEX idx_share_images_image_id ON share_images(image_id);
+

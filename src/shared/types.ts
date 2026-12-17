@@ -110,3 +110,19 @@ export interface ApiStorageScan {
   /** Imported media (sample) so the client can finish post-import work (e.g. video thumbs). */
   importedMedia: Array<{ id: string; r2Key: string; contentType: string }>;
 }
+
+export interface ApiShare {
+  id: string;
+  imageId: string;
+  token: string;
+  expiresAt: number | null;
+  createdAt: number;
+  createdBy: string | null;
+  images?: Array<{
+    id: string;
+    mediaKey: string;
+    contentType: string;
+    originalName: string;
+  }>;
+}
+

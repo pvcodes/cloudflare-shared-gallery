@@ -2,6 +2,7 @@ import type {
   ApiCollection,
   ApiImage,
   ApiImageMembership,
+  ApiShare,
   ImageFilter,
   Paginated,
 } from "../../shared/types";
@@ -24,6 +25,7 @@ interface ImageRow {
   deleted_by: string | null;
   created_at: number;
   updated_at: number;
+  content_hash: string | null;
 }
 
 interface CollectionRow {
@@ -132,13 +134,14 @@ export interface NewImage {
   takenAt: number | null;
   camera: string | null;
   createdAt: number;
+  contentHash: string | null;
 }
 
 export async function insertImage(db: D1Database, img: NewImage): Promise<void> {
   await db
     .prepare(
-      `INSERT INTO images (id, r2_key, playback_r2_key, original_name, content_type, size_bytes, width, height, caption, uploaded_by, taken_at, camera, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)`,
+      `INSERT INTO images (id, r2_key, playback_r2_key, original_name, content_type, size_bytes, width, height, caption, uploaded_by, taken_at, camera, created_at, updated_at, content_hash)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       img.id,
@@ -154,6 +157,7 @@ export async function insertImage(db: D1Database, img: NewImage): Promise<void> 
       img.camera,
       img.createdAt,
       img.createdAt,
+      img.contentHash,
     )
     .run();
 }
@@ -162,14 +166,6 @@ export async function getImage(db: D1Database, id: string): Promise<ApiImage | n
   const row = await db
     .prepare(`SELECT * FROM images WHERE id = ? AND deleted_at IS NULL`)
     .bind(id)
-    .first<ImageRow>();
-  return row ? rowToImage(row) : null;
-}
-
-export async function getImageByKey(db: D1Database, r2Key: string): Promise<ApiImage | null> {
-  const row = await db
-    .prepare(`SELECT * FROM images WHERE r2_key = ?`)
-    .bind(r2Key)
     .first<ImageRow>();
   return row ? rowToImage(row) : null;
 }
@@ -336,6 +332,130 @@ export async function getImageMemberships(
     addedBy: r.added_by,
     addedAt: r.added_at,
   }));
+}
+
+/* ---------------------------------- shares ------------------------------ */
+
+export interface ShareRow {
+  id: string;
+  image_id: string;
+  token: string;
+  expires_at: number | null;
+  created_at: number;
+  created_by: string | null;
+}
+
+export function rowToShare(row: ShareRow): ApiShare {
+  return {
+    id: row.id,
+    imageId: row.image_id,
+    token: row.token,
+    expiresAt: row.expires_at,
+    createdAt: row.created_at,
+    createdBy: row.created_by,
+  };
+}
+
+export async function createShare(
+  db: D1Database,
+  id: string,
+  imageIds: string[],
+  token: string,
+  expiresAt: number | null,
+  now: number,
+  createdBy: string | null,
+): Promise<void> {
+  if (imageIds.length === 0) throw new Error("createShare requires at least one image");
+  await db
+    .prepare(
+      `INSERT INTO shares (id, image_id, token, expires_at, created_at, created_by)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(id, imageIds[0], token, expiresAt, now, createdBy)
+    .run();
+  await db.batch(
+    imageIds.map((imageId) =>
+      db
+        .prepare(
+          `INSERT OR IGNORE INTO share_images (share_id, image_id, added_at)
+           VALUES (?, ?, ?)`,
+        )
+        .bind(id, imageId, now),
+    ),
+  );
+}
+
+export async function listShares(db: D1Database): Promise<ApiShare[]> {
+  const { results } = await db
+    .prepare(`SELECT * FROM shares ORDER BY created_at DESC`)
+    .all<ShareRow>();
+  return results.map(rowToShare);
+}
+
+export interface ShareWithImages {
+  id: string;
+  image_id: string;
+  token: string;
+  expires_at: number | null;
+  created_at: number;
+  created_by: string | null;
+  images: Array<{
+    id: string;
+    r2_key: string;
+    content_type: string;
+    original_name: string;
+  }>;
+}
+
+export async function getShareByToken(
+  db: D1Database,
+  token: string,
+): Promise<ShareWithImages | null> {
+  const share = await db
+    .prepare(
+      `SELECT s.id, s.image_id, s.token, s.expires_at, s.created_at, s.created_by
+       FROM shares s
+       WHERE s.token = ? AND (s.expires_at IS NULL OR s.expires_at > ?)`,
+    )
+    .bind(token, Date.now())
+    .first<{
+      id: string;
+      image_id: string;
+      token: string;
+      expires_at: number | null;
+      created_at: number;
+      created_by: string | null;
+    }>();
+  if (!share) return null;
+
+  const { results } = await db
+    .prepare(
+      `SELECT i.id, i.r2_key, i.content_type, i.original_name
+       FROM share_images si
+       JOIN images i ON i.id = si.image_id
+       WHERE si.share_id = ? AND i.deleted_at IS NULL
+       ORDER BY si.added_at ASC`,
+    )
+    .bind(share.id)
+    .all<{ id: string; r2_key: string; content_type: string; original_name: string }>();
+
+  return { ...share, images: results };
+}
+
+export async function getShareById(db: D1Database, id: string): Promise<ApiShare | null> {
+  const row = await db
+    .prepare(`SELECT * FROM shares WHERE id = ?`)
+    .bind(id)
+    .first<ShareRow>();
+  return row ? rowToShare(row) : null;
+}
+
+export async function deleteShare(db: D1Database, id: string): Promise<boolean> {
+  const res = await db
+    .prepare(`DELETE FROM shares WHERE id = ?`)
+    .bind(id)
+    .run();
+  return res.meta.changes > 0;
 }
 
 /* ------------------------------ collections ----------------------------- */

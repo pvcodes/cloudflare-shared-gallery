@@ -12,3 +12,9 @@ worker-configuration.d.ts
 # Local/private config (keep a sample in git)
 wrangler.jsonc
 opencode.json
+.dual-graph-context/
+scripts/.env
+scripts/__pycache__/
+.env
+.backups/
+.backups

@@ -232,3 +232,35 @@ export function mediaUrl(mediaKey: string, variant?: "thumb" | "full"): string {
 export function mediaSrcSet(mediaKey: string): string {
   return `${mediaUrl(mediaKey, "thumb")} 480w, ${mediaUrl(mediaKey, "full")} 1600w`;
 }
+
+/* ----------------------------------- share ----------------------------------- */
+
+export interface Share {
+  id: string;
+  imageId: string;
+  token: string;
+  expiresAt: number | null;
+  createdAt: number;
+  createdBy: string | null;
+}
+
+export function shareUrl(token: string): string {
+  return `/share/${encodeURIComponent(token)}`;
+}
+
+export function createShare(
+  imageIds: string[],
+  expiresInDays?: number,
+): Promise<Share> {
+  const body: Record<string, unknown> = { image_ids: imageIds };
+  if (expiresInDays !== undefined) {
+    body.expires_in_days = expiresInDays;
+  }
+  return request("POST", `/api/images/${encodeURIComponent(imageIds[0])}/share`, body);
+}
+
+export function deleteShare(id: string): Promise<void> {
+  return request("DELETE", `/api/shares/${encodeURIComponent(id)}`);
+}
+
+

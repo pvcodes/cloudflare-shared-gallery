@@ -8,10 +8,12 @@ import {
   IconDeviceCamera,
   IconDownload,
   IconInfo,
+  IconLink,
   IconStack,
   IconTrash,
   IconX,
 } from "./icons";
+import ShareDialog from "./ShareDialog";
 
 /**
  * Full-screen lightbox over the current view's image set.
@@ -50,6 +52,7 @@ export default function Lightbox({
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [showInfo, setShowInfo] = useState(false);
+  const [shareDialogOpen, setShareDialogOpen] = useState(false);
   const [drag, setDrag] = useState<{ dx: number; dy: number } | null>(null);
   const touchStart = useRef<{ x: number; y: number } | null>(null);
 
@@ -205,18 +208,19 @@ export default function Lightbox({
   const memberships = detail?.collections ?? [];
 
   return (
-    <div
-      ref={containerRef}
-      tabIndex={-1}
-      role="dialog"
-      aria-modal="true"
-      aria-label={caption ?? image.originalName}
-      className="fixed inset-0 z-50 flex flex-col bg-black/95 outline-none"
-      style={{
-        paddingTop: "env(safe-area-inset-top)",
-        paddingBottom: "env(safe-area-inset-bottom)",
-      }}
-    >
+    <>
+      <div
+        ref={containerRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label={caption ?? image.originalName}
+        className="fixed inset-0 z-50 flex flex-col bg-black/95 outline-none"
+        style={{
+          paddingTop: "env(safe-area-inset-top)",
+          paddingBottom: "env(safe-area-inset-bottom)",
+        }}
+      >
       {/* Top bar */}
       <div className="flex items-center justify-between px-3 py-2 text-stone-200">
         <button
@@ -259,6 +263,13 @@ export default function Lightbox({
               <IconStack width="0.9em" height="0.9em" />
             </button>
           )}
+          <button
+            onClick={() => setShareDialogOpen(true)}
+            aria-label="Share"
+            className="flex h-11 w-11 items-center justify-center rounded-full text-lg hover:bg-white/10"
+          >
+            <IconLink width="0.9em" height="0.9em" />
+          </button>
           <button
             onClick={() => void deleteCurrent()}
             disabled={busy}
@@ -399,6 +410,14 @@ export default function Lightbox({
         </div>
       </div>
     </div>
+
+    {shareDialogOpen && (
+      <ShareDialog
+        images={[image]}
+        onClose={() => setShareDialogOpen(false)}
+      />
+    )}
+    </>
   );
 }
 

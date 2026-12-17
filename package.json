@@ -6,7 +6,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/Zesty0wl/cloudflare-shared-gallery"
+    "url": "https://github.com/pvcodes/cloudflare-shared-gallery"
   },
   "type": "module",
   "scripts": {
@@ -25,7 +25,6 @@
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "^1.43.1",
-    "@primer/octicons": "^19.29.1",
     "@tailwindcss/vite": "^4.3.2",
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",

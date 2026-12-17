@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from "react";
-import type { ApiImageDetail } from "../../shared/types";
+import type { ApiImage, ApiImageDetail } from "../../shared/types";
 import type { ImageFeed } from "../lib/useImageFeed";
 import * as api from "../lib/api";
 import ImageGrid from "./ImageGrid";
@@ -8,6 +8,7 @@ import CollectionPicker from "./CollectionPicker";
 import SelectionBar from "./SelectionBar";
 import EmptyState from "./EmptyState";
 import { IconAlert } from "./icons";
+import ShareDialog from "./ShareDialog";
 
 export interface SelectionContext {
   selectedIds: Set<string>;
@@ -36,6 +37,8 @@ export default function PhotoSection({
   const [selecting, setSelecting] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [downloading, setDownloading] = useState(false);
+  const [shareDialogOpen, setShareDialogOpen] = useState(false);
+  const [shareImages, setShareImages] = useState<ApiImage[]>([]);
   const [picker, setPicker] = useState<{ imageIds: string[]; current?: Set<string> } | null>(
     null,
   );
@@ -180,6 +183,17 @@ export default function PhotoSection({
           >
             {downloading ? "Downloading…" : "Download"}
           </button>
+          <button
+            onClick={() => {
+              const selectedImages = feed.images.filter((i) => selectedIds.has(i.id));
+              setShareImages(selectedImages);
+              setShareDialogOpen(true);
+              clearSelection();
+            }}
+            className="min-h-11 rounded-lg bg-amber-400 px-3 text-sm font-medium text-stone-950 hover:bg-amber-300"
+          >
+            Share
+          </button>
           {extraSelectionActions?.({ selectedIds, clear: clearSelection })}
         </SelectionBar>
       )}
@@ -203,6 +217,16 @@ export default function PhotoSection({
           current={picker.current}
           onClose={() => setPicker(null)}
           onApplied={clearSelection}
+        />
+      )}
+
+      {shareDialogOpen && (
+        <ShareDialog
+          images={shareImages}
+          onClose={() => {
+            setShareDialogOpen(false);
+            setShareImages([]);
+          }}
         />
       )}
     </>

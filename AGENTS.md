@@ -61,7 +61,7 @@ must keep running on the **Cloudflare Workers Free plan**.
 ## Branding
 
 - The footer credit ("Designed by bzwrd") follows the bzwrd brand pack
-  (github.com/Zesty0wl/bzwrd-brand-pack, private): wordmark always lowercase, one
+  (github.com/pvcodes/bzwrd-brand-pack, private): wordmark always lowercase, one
   blinking Volt (#CCFF00) caret as the only accent, link to bzwrd.co.uk kept. Styles
   live in styles.css under .bzwrd-credit; do not rebuild by hand.
 - bzwrd house style: no em dashes in any user-visible copy. Use a comma, colon, full

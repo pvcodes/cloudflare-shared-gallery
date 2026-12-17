@@ -2,7 +2,6 @@ import { Router, type Ctx } from "./router";
 import { error, json } from "./lib/json";
 import { sanitizeDisplayName } from "./lib/displayName";
 import { requireSession } from "./middleware";
-
 const router = new Router();
 
 router.get("/api/health", () => json({ ok: true }));
@@ -16,15 +15,22 @@ import { registerImageRoutes } from "./routes/images";
 import { registerCollectionRoutes } from "./routes/collections";
 import { registerMediaRoutes } from "./routes/media";
 import { registerStatsRoutes } from "./routes/stats";
+import { registerShareRoutes } from "./routes/share";
 registerAuthRoutes(router);
 registerImageRoutes(router);
 registerCollectionRoutes(router);
 registerMediaRoutes(router);
 registerStatsRoutes(router);
+registerShareRoutes(router);
 
-/** Paths that never require a session: health probe and the auth endpoints. */
+/** Paths that never require a session: health probe, auth, and share pages/API. */
 function isPublicPath(path: string): boolean {
-  return path === "/api/health" || path.startsWith("/api/auth/");
+  return (
+    path === "/api/health" ||
+    path.startsWith("/api/auth/") ||
+    path.startsWith("/api/share/") ||
+    path.startsWith("/share/")
+  );
 }
 
 export default {
@@ -34,9 +40,7 @@ export default {
 
     const isApi = path === "/api" || path.startsWith("/api/");
     const isMedia = path === "/media" || path.startsWith("/media/");
-    if (!isApi && !isMedia) {
-      // The open static shell (SPA HTML/JS/CSS). run_worker_first only lists
-      // /api/* and /media/*, so this branch mostly runs in dev.
+    if (!isApi && !isMedia && !path.startsWith("/share/")) {
       return env.ASSETS.fetch(request);
     }
 
@@ -51,6 +55,8 @@ export default {
 
     try {
       // Session gate: everything under /api/* and /media/* except health/auth.
+      // /share/* paths are fully public. /media/* with a valid share_token that
+      // maps to the requested key is also public — no password required.
       if (!isPublicPath(path)) {
         const denied = await requireSession(ctx);
         if (denied) return denied;
@@ -62,9 +68,6 @@ export default {
 
       let response = await match.handler(ctx);
 
-      // Sliding session renewal: attach the refreshed cookie when middleware
-      // decided the token is close to expiry. API responses only — media
-      // responses carry public Cache-Control and must stay cookie-free.
       if (isApi && ctx.renewCookie && !response.headers.has("Set-Cookie")) {
         response = new Response(response.body, response);
         response.headers.append("Set-Cookie", ctx.renewCookie);

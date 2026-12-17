@@ -4,9 +4,9 @@ export default function PvcodesCredit() {
       className="pvcodes-credit"
       href="https://pvcodes.in"
       rel="noopener"
-      aria-label="Designed by pvcodes"
+      aria-label="Re-designed by pvcodes"
     >
-      Designed by <span className="pvcodes-credit__name">pvcodes</span>
+      Re-designed by <span className="pvcodes-credit__name">pvcodes</span>
     </a>
   );
 }

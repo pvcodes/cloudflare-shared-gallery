@@ -265,6 +265,7 @@ async function scan(ctx: Ctx): Promise<Response> {
         takenAt,
         camera,
         createdAt: head.uploaded instanceof Date ? head.uploaded.getTime() : now,
+        contentHash: null,
       });
       imported.push(key);
       importedMedia.push({ id, r2Key: key, contentType });
