@@ -30,6 +30,11 @@ export function variantR2Key(originalKey: string, variant: MediaVariant): string
   return `${base}.${variant}.jpg`;
 }
 
+/** True for derivative photo variants (`<base>.thumb.jpg` / `<base>.full.jpg`). */
+export function isPhotoVariantKey(key: string): boolean {
+  return /\.(thumb|full)\.jpg$/i.test(key);
+}
+
 /** Sanitizes the client-declared original filename (display metadata only). */
 export function sanitizeOriginalName(raw: string | null, fallback: string): string {
   if (!raw) return fallback;

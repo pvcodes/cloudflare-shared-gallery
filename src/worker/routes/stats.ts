@@ -3,6 +3,7 @@ import { error, json } from "../lib/json";
 import { insertImage, purgeExpiredDeletions } from "../db/queries";
 import { extractDimensions, sniffImageType } from "../lib/imageMeta";
 import { parseExif, EXIF_SCAN_BYTES } from "../lib/exif";
+import { isPhotoVariantKey } from "../lib/r2";
 import type { ApiStats, ApiStorageScan } from "../../shared/types";
 
 export function registerStatsRoutes(router: Router): void {
@@ -156,6 +157,9 @@ async function scan(ctx: Ctx): Promise<Response> {
 
   const orphanR2Keys: string[] = [];
   for (const k of r2Keys) {
+    // Photo variants are derivatives owned by their original image row, not
+    // standalone media; never report or import them as orphans.
+    if (isPhotoVariantKey(k)) continue;
     if (!dbKeys.has(k)) orphanR2Keys.push(k);
   }
 

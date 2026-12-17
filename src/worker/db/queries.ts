@@ -6,6 +6,7 @@ import type {
   ImageFilter,
   Paginated,
 } from "../../shared/types";
+import { variantR2Key } from "../lib/r2";
 
 /** Raw D1 row shapes (snake_case, as stored). */
 interface ImageRow {
@@ -290,12 +291,20 @@ export async function purgeExpiredDeletions(db: D1Database, bucket: R2Bucket, no
   const cutoff = now - PURGE_AFTER_MS;
   const { results } = await db
     .prepare(
-      `SELECT id, r2_key, playback_r2_key FROM images WHERE deleted_at IS NOT NULL AND deleted_at < ? LIMIT 50`,
+      `SELECT id, r2_key, playback_r2_key, content_type FROM images
+       WHERE deleted_at IS NOT NULL AND deleted_at < ? LIMIT 50`,
     )
     .bind(cutoff)
-    .all<{ id: string; r2_key: string; playback_r2_key: string | null }>();
+    .all<{ id: string; r2_key: string; playback_r2_key: string | null; content_type: string }>();
   if (results.length === 0) return 0;
-  const keys = results.flatMap((r) => (r.playback_r2_key ? [r.r2_key, r.playback_r2_key] : [r.r2_key]));
+  const keys = results.flatMap((r) => {
+    const owned = [r.r2_key];
+    if (r.playback_r2_key) owned.push(r.playback_r2_key);
+    if (r.content_type.startsWith("image/")) {
+      owned.push(variantR2Key(r.r2_key, "thumb"), variantR2Key(r.r2_key, "full"));
+    }
+    return owned;
+  });
   await bucket.delete(keys);
   const placeholders = results.map(() => "?").join(", ");
   await db
