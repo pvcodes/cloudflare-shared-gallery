@@ -146,6 +146,7 @@ export function uploadImage(
     xhr.responseType = "json";
     xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
     xhr.setRequestHeader("X-Original-Name", encodeURIComponent(file.name));
+    xhr.setRequestHeader("X-Last-Modified", String(file.lastModified));
     const user = userHeader();
     for (const [k, v] of Object.entries(user)) xhr.setRequestHeader(k, v);
 
@@ -295,6 +296,37 @@ export function createShare(
 
 export function deleteShare(id: string): Promise<void> {
   return request("DELETE", `/api/shares/${encodeURIComponent(id)}`);
+}
+
+/** Lists all shares owned by the session user (for the share management page). */
+export function listShares(): Promise<Array<{
+  id: string;
+  token: string;
+  expires_at: number | null;
+  created_at: number;
+  created_by: string | null;
+  image_count: number;
+  images: Array<{
+    id: string;
+    mediaKey: string;
+    playbackKey: string | null;
+    contentType: string;
+    originalName: string;
+  }>;
+}>> {
+  return request("GET", "/api/shares");
+}
+
+/** Lists access logs for a share (who opened it, when, from what IP). */
+export function listShareAccessLogs(shareId: string): Promise<Array<{
+  id: string;
+  visitor_name: string;
+  visitor_note: string | null;
+  ip_addr: string;
+  user_agent: string | null;
+  accessed_at: number;
+}>> {
+  return request("GET", `/api/shares/${encodeURIComponent(shareId)}/logs`);
 }
 
 

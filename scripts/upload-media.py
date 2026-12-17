@@ -2,13 +2,13 @@
 """Push photos and videos from your Mac into the personal Shared Gallery.
 
 For every file:
-  photo: upload the original to R2, generate and upload 480w/1600w JPEG
-         variants beside it (<id>.thumb.jpg, <id>.full.jpg) using local
-         sips, ffmpeg, or Pillow, then insert the images row in D1.
-  video: upload the original to R2, build a 1080p H.264 faststart playback MP4
-         and upload it as <id>.playback.mp4, extract a JPEG preview frame to
-         video-thumbnails/<id>.jpg, then insert the images row (with
-         playback_r2_key) and the video_thumbnails row in D1.
+   photo: upload the original to R2, generate and upload 480w/1600w JPEG
+          variants beside it (<id>.thumb.jpg, <id>.full.jpg) using local
+          sips, ffmpeg, or Pillow, then insert the images row in D1.
+   video: upload the original to R2, build a 1080p H.264 faststart playback MP4
+          and upload it as <id>.playback.mp4, extract a JPEG preview frame to
+          video-thumbnails/<id>.jpg, then insert the images row (with
+          playback_r2_key) and the video_thumbnails row in D1.
 
 Large files bypass the Worker completely: R2 uploads go straight to the bucket
 via the S3 API using a pure-Python SigV4 client (no aws CLI needed), so a 1 GB
@@ -370,15 +370,21 @@ class Gallery:
         raise RuntimeError(f"R2 upload failed for {local.name} ({key}): {last_error}")
 
     def r2_exists(self, key: str) -> bool:
+        return self.r2_size(key) is not None
+
+    def r2_size(self, key: str) -> int | None:
         try:
             conn = self._r2_open("HEAD", key, EMPTY_SHA256)
             conn.endheaders()
             response = conn.getresponse()
             response.read()
+            length = response.getheader("Content-Length")
             conn.close()
-            return response.status == 200
+            if response.status != 200:
+                return None
+            return int(length) if length and length.isdigit() else None
         except (OSError, http.client.HTTPException):
-            return False
+            return None
 
     def r2_get_file(self, key: str, dest: pathlib.Path) -> None:
         """Download one R2 object to a local file (used by variant backfill)."""
@@ -1150,7 +1156,8 @@ def make_image_variants(
 
 
 def make_playback(tools: Tooling, src: pathlib.Path, out: pathlib.Path, preset: str) -> None:
-    vf = "scale='min(1920,iw)':'min(1080,ih)':force_original_aspect_ratio=decrease"
+    # 720p with a 3 Mbps VBV cap keeps playback smooth on modest connections.
+    vf = "scale='min(1280,iw)':'min(720,ih)':force_original_aspect_ratio=decrease"
     base = [
         tools.require("ffmpeg"),
         "-y",
@@ -1169,7 +1176,11 @@ def make_playback(tools: Tooling, src: pathlib.Path, out: pathlib.Path, preset: 
         "-preset",
         preset,
         "-crf",
-        "23",
+        "24",
+        "-maxrate",
+        "3000k",
+        "-bufsize",
+        "6000k",
         "-profile:v",
         "high",
         "-level",
@@ -1178,7 +1189,7 @@ def make_playback(tools: Tooling, src: pathlib.Path, out: pathlib.Path, preset: 
         "+faststart",
     ]
     attempts = [
-        base + ["-c:a", "aac", "-b:a", "128k", "-ac", "2", str(out)],
+        base + ["-c:a", "aac", "-b:a", "96k", "-ac", "2", str(out)],
         base + ["-an", str(out)],
     ]
     last_err = ""
@@ -1320,7 +1331,7 @@ def upload_one(
             if not skip_playback:
                 with tempfile.TemporaryDirectory(prefix="gallery-") as tmp:
                     playback_out = pathlib.Path(tmp) / f"{media_id}.playback.mp4"
-                    print(f"    building 1080p playback rendition (preset {preset})...")
+                    print(f"    building 720p playback rendition (preset {preset})...")
                     make_playback(tools, path, playback_out, preset)
                     playback_key = f"{base_prefix}{media_id}.playback.mp4"
                     print(f"    uploading playback: {playback_key}")

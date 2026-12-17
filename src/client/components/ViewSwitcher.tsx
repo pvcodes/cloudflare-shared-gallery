@@ -1,11 +1,12 @@
 import type { ComponentType, SVGProps } from "react";
 import type { Route } from "../lib/router";
-import { IconHome, IconImage, IconStack } from "./icons";
+import { IconHome, IconImage, IconStack, IconLink } from "./icons";
 
 const TABS: { route: Route; label: string; Icon: ComponentType<SVGProps<SVGSVGElement>> }[] = [
   { route: { name: "root" }, label: "Home", Icon: IconHome },
   { route: { name: "photos" }, label: "Photos", Icon: IconImage },
   { route: { name: "collections" }, label: "Collections", Icon: IconStack },
+  { route: { name: "shares" }, label: "Shares", Icon: IconLink },
 ];
 
 function isActive(tab: Route, current: Route): boolean {

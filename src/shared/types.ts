@@ -121,6 +121,7 @@ export interface ApiShare {
   images?: Array<{
     id: string;
     mediaKey: string;
+    playbackKey?: string | null;
     contentType: string;
     originalName: string;
   }>;

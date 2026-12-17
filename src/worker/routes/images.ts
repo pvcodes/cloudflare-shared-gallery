@@ -288,6 +288,9 @@ async function upload(ctx: Ctx): Promise<Response> {
   }
 
   const now = Date.now();
+  const lastModified = ctx.req.headers.get("X-Last-Modified");
+  const lastModifiedMs = lastModified ? Number.parseInt(lastModified, 10) : NaN;
+
   await insertImage(ctx.env.DB, {
     id,
     r2Key: key,
@@ -297,7 +300,7 @@ async function upload(ctx: Ctx): Promise<Response> {
     width: dims?.width ?? null,
     height: dims?.height ?? null,
     uploadedBy: ctx.displayName,
-    takenAt: exif.takenAt,
+    takenAt: exif.takenAt ?? (Number.isFinite(lastModifiedMs) ? lastModifiedMs : now),
     camera: exif.camera,
     createdAt: now,
     contentHash: null,

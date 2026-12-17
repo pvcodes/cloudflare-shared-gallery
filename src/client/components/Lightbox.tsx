@@ -268,7 +268,7 @@ export default function Lightbox({
             aria-label="Share"
             className="flex h-11 w-11 items-center justify-center rounded-full text-lg hover:bg-white/10"
           >
-            <IconLink width="0.9em" height="0.9em" />
+            <IconLink width="1em" height="1em" />
           </button>
           <button
             onClick={() => void deleteCurrent()}

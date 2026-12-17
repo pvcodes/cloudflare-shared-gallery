@@ -394,11 +394,73 @@ export async function createShare(
   );
 }
 
-export async function listShares(db: D1Database): Promise<ApiShare[]> {
+export interface ShareListItem {
+  id: string;
+  token: string;
+  expires_at: number | null;
+  created_at: number;
+  created_by: string | null;
+  image_count: number;
+  images: Array<{
+    id: string;
+    mediaKey: string;
+    playbackKey: string | null;
+    contentType: string;
+    originalName: string;
+  }>;
+}
+
+export async function listShares(db: D1Database): Promise<ShareListItem[]> {
   const { results } = await db
-    .prepare(`SELECT * FROM shares ORDER BY created_at DESC`)
-    .all<ShareRow>();
-  return results.map(rowToShare);
+    .prepare(
+      `SELECT s.id, s.token, s.expires_at, s.created_at, s.created_by,
+        (SELECT COUNT(*) FROM share_images si WHERE si.share_id = s.id) AS image_count
+       FROM shares s ORDER BY created_at DESC`,
+    )
+    .all<{
+      id: string;
+      token: string;
+      expires_at: number | null;
+      created_at: number;
+      created_by: string | null;
+      image_count: number;
+    }>();
+
+  const shares: ShareListItem[] = [];
+  for (const s of results) {
+    const { results: imgs } = await db
+      .prepare(
+        `SELECT i.id, i.r2_key, i.playback_r2_key, i.content_type, i.original_name
+         FROM share_images si
+         JOIN images i ON i.id = si.image_id
+         WHERE si.share_id = ?
+         ORDER BY si.added_at ASC`,
+      )
+      .bind(s.id)
+      .all<{
+        id: string;
+        r2_key: string;
+        playback_r2_key: string | null;
+        content_type: string;
+        original_name: string;
+      }>();
+    shares.push({
+      id: s.id,
+      token: s.token,
+      expires_at: s.expires_at,
+      created_at: s.created_at,
+      created_by: s.created_by,
+      image_count: s.image_count,
+      images: imgs.map((i) => ({
+        id: i.id,
+        mediaKey: i.r2_key,
+        playbackKey: i.playback_r2_key,
+        contentType: i.content_type,
+        originalName: i.original_name,
+      })),
+    });
+  }
+  return shares;
 }
 
 export interface ShareWithImages {
@@ -411,6 +473,7 @@ export interface ShareWithImages {
   images: Array<{
     id: string;
     r2_key: string;
+    playback_r2_key: string | null;
     content_type: string;
     original_name: string;
   }>;
@@ -439,14 +502,20 @@ export async function getShareByToken(
 
   const { results } = await db
     .prepare(
-      `SELECT i.id, i.r2_key, i.content_type, i.original_name
+      `SELECT i.id, i.r2_key, i.playback_r2_key, i.content_type, i.original_name
        FROM share_images si
        JOIN images i ON i.id = si.image_id
        WHERE si.share_id = ? AND i.deleted_at IS NULL
        ORDER BY si.added_at ASC`,
     )
     .bind(share.id)
-    .all<{ id: string; r2_key: string; content_type: string; original_name: string }>();
+    .all<{
+      id: string;
+      r2_key: string;
+      playback_r2_key: string | null;
+      content_type: string;
+      original_name: string;
+    }>();
 
   return { ...share, images: results };
 }
@@ -465,6 +534,80 @@ export async function deleteShare(db: D1Database, id: string): Promise<boolean> 
     .bind(id)
     .run();
   return res.meta.changes > 0;
+}
+
+/* ----------------------------- share access logs ----------------------------- */
+
+export interface ShareAccessLog {
+  id: string;
+  shareId: string;
+  visitorName: string;
+  visitorNote: string | null;
+  ipAddr: string;
+  userAgent: string | null;
+  accessedAt: number;
+}
+
+export async function insertShareAccessLog(
+  db: D1Database,
+  shareId: string,
+  visitorName: string,
+  visitorNote: string | null,
+  ipAddr: string,
+  userAgent: string | null,
+  accessedAt: number,
+): Promise<void> {
+  const id = crypto.randomUUID();
+  await db
+    .prepare(
+      `INSERT INTO share_access_logs (id, share_id, visitor_name, visitor_note, ip_addr, user_agent, accessed_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(id, shareId, visitorName, visitorNote, ipAddr, userAgent, accessedAt)
+    .run();
+}
+
+export async function listShareAccessLogs(
+  db: D1Database,
+  shareId: string,
+): Promise<ShareAccessLog[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT id, share_id, visitor_name, visitor_note, ip_addr, user_agent, accessed_at
+       FROM share_access_logs
+       WHERE share_id = ?
+       ORDER BY accessed_at DESC`,
+    )
+    .bind(shareId)
+    .all<{
+      id: string;
+      share_id: string;
+      visitor_name: string;
+      visitor_note: string | null;
+      ip_addr: string;
+      user_agent: string | null;
+      accessed_at: number;
+    }>();
+  return results.map((r) => ({
+    id: r.id,
+    shareId: r.share_id,
+    visitorName: r.visitor_name,
+    visitorNote: r.visitor_note,
+    ipAddr: r.ip_addr,
+    userAgent: r.user_agent,
+    accessedAt: r.accessed_at,
+  }));
+}
+
+export async function countShareAccessLogs(
+  db: D1Database,
+  shareId: string,
+): Promise<number> {
+  const row = await db
+    .prepare(`SELECT COUNT(*) AS n FROM share_access_logs WHERE share_id = ?`)
+    .bind(shareId)
+    .first<{ n: number }>();
+  return row?.n ?? 0;
 }
 
 /* ------------------------------ collections ----------------------------- */

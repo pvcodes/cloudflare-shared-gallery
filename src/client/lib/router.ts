@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
 
-/** Client routes: Home, Photos, Collections, one collection, one person. */
+/** Client routes: Home, Photos, Collections, one collection, one person, shares. */
 export type Route =
   | { name: "root" }
   | { name: "photos" }
   | { name: "collections" }
   | { name: "collection"; id: string }
   | { name: "uploader"; who: string }
-  | { name: "deleted" };
+  | { name: "deleted" }
+  | { name: "shares" };
 
 export function parsePath(pathname: string): Route {
   const parts = pathname.split("/").filter(Boolean);
@@ -20,6 +21,7 @@ export function parsePath(pathname: string): Route {
     return { name: "uploader", who: decodeURIComponent(parts[1]) };
   }
   if (parts[0] === "deleted") return { name: "deleted" };
+  if (parts[0] === "shares") return { name: "shares" };
   return { name: "root" };
 }
 
@@ -37,6 +39,8 @@ export function routePath(route: Route): string {
       return `/by/${encodeURIComponent(route.who)}`;
     case "deleted":
       return "/deleted";
+    case "shares":
+      return "/shares";
   }
 }
 

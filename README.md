@@ -30,8 +30,9 @@ transforms in the Worker exceed the Free plan's 10 ms CPU limit.
 
 ### Video and sharing additions
 
-- **Video playback:** videos can be served from a 1080p H.264 faststart playback
-  rendition (`playback_r2_key`), falling back to the original when needed.
+- **Video playback:** videos are served from a 720p H.264 faststart playback
+  rendition capped at 3 Mbps (`playback_r2_key`), falling back to the original when
+  needed. Public share links use the playback rendition too.
 - **Video thumbnails:** a JPEG preview is stored in R2 under `video-thumbnails/`
   and tracked in D1 (`video_thumbnails`), then shown in the grid.
 - **Share links:** `/share/:token` serves a lightweight public page without a
@@ -152,10 +153,11 @@ to D1 and is safe to rerun: already uploaded files are skipped by content hash.
 - **Photos:** uploads the original and its 480w/1600w JPEG variants to R2, reads
   dimensions and EXIF/eXIf metadata, and inserts the `images` row. Existing photos
   can be backfilled with `scripts/backfill-variants.py --db <db> --skip-existing`.
-- **Videos:** uploads the original, creates a 1080p H.264 faststart playback MP4
-  (`<id>.playback.mp4`), extracts a JPEG preview to `video-thumbnails/<id>.jpg`, and
-  inserts the `images` and `video_thumbnails` rows. Use `--skip-playback` to serve
-  videos from the original instead.
+- **Videos:** uploads the original, creates a 720p H.264 faststart playback MP4 with
+  a 3 Mbps cap (`<id>.playback.mp4`), extracts a JPEG preview to
+  `video-thumbnails/<id>.jpg`, and inserts the `images` and `video_thumbnails` rows.
+  Use `--skip-playback` to serve videos from the original instead. Existing
+  high-bitrate renditions can be rebuilt with `scripts/reencode-playback.py`.
 - **Dates and camera:** photos use EXIF/eXIf capture time, then a filename date
   pattern, then file modification time. Videos use `ffprobe` QuickTime tags, then
   filename date, then modification time. Camera comes from EXIF make/model or
