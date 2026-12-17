@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
-import { ApiError, uploadImage } from "./api";
+import { ApiError, uploadImage, uploadImageVariant } from "./api";
 import { emit } from "./events";
+import { generateImageVariants } from "./imageVariants";
 
 /**
  * App-wide upload queue. Both the upload buttons and the page-wide drop zone
@@ -133,7 +134,19 @@ function pump(): void {
       next.progress = fraction;
       notifyProgressThrottled();
     })
-      .then((image) => {
+      .then(async (image) => {
+        // Generate and upload display variants on the device, before the
+        // gallery refreshes, so tiles never hit the Worker without variants.
+        try {
+          const variants = await generateImageVariants(next.file);
+          await Promise.all([
+            uploadImageVariant(image.id, "thumb", variants.thumb),
+            uploadImageVariant(image.id, "full", variants.full),
+          ]);
+        } catch (err) {
+          // The Worker falls back to the original if variants are missing.
+          console.warn("Variant generation failed for", next.file.name, err);
+        }
         next.status = "done";
         next.progress = 1;
         next.imageId = image.id;

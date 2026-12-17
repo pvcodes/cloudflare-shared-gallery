@@ -8,19 +8,23 @@ must keep running on the **Cloudflare Workers Free plan**.
 - Do not introduce Durable Objects, Queues, Cron Triggers, KV, Cloudflare Access, or
   any paid feature. The allowed services are exactly: Workers (with Static Assets),
   R2, D1, and Images transformations via the `IMAGES` binding.
-- **Never resize images inside the Worker.** Always offload to the Images binding
-  reading the R2 stream (`env.IMAGES.input(obj.body)…`). In-Worker WASM resizing
-  would exceed the 10 ms Free CPU limit.
-- **Always cache transformed variants in the Cache API** (`caches.default`) so repeat
-  requests do not re-transform and burn the 5,000-per-30-days allowance. Check the
-  cache first, transform only on a miss, `cache.put` before returning.
+- **Never resize images inside the Worker.** An Images binding transform
+  (`env.IMAGES.input(obj.body)…`) also counts toward Worker CPU and costs
+  68-266 ms for a 24 MP original, far over the 10 ms Free limit (error 1102).
+  Generate the 480w/1600w JPEG variants on the uploader (browser canvas in
+  `src/client/lib/imageVariants.ts`, or `scripts/upload-media.py`) and store
+  them in R2 beside the original (`<id>.thumb.jpg`, `<id>.full.jpg`). The media
+  route only streams them. `scripts/backfill-variants.py` fills in older photos.
+- **Always cache media variants in the Cache API** (`caches.default`): check the
+  cache first, stream from R2 on a miss, `cache.put` before returning. Missing
+  variants fall back to serving the original (short-lived cache), never an
+  on-demand resize.
 - Do NOT enable the platform Worker response cache (`"cache": { "enabled": true }` in
   wrangler.jsonc) even though the Images docs suggest it: it serves cached responses
   **without running the Worker**, which would bypass the session gate on `/media/*`.
   Caching must stay inside the gated Worker.
 - Stream originals end to end; never buffer a whole file into memory (128 MB cap).
-  The Images binding input cap is 20 MB — the media route falls back to serving the
-  original when a transform fails; keep that fallback.
+  Keep the media route's fallback to serving the original when a variant is missing.
 
 ## Security invariants
 

@@ -3,8 +3,11 @@ import { error, json, noContent, readJson } from "../lib/json";
 import {
   ALLOWED_IMAGE_TYPES,
   MAX_UPLOAD_BYTES,
+  MAX_VARIANT_BYTES,
   generateR2Key,
   sanitizeOriginalName,
+  variantR2Key,
+  type MediaVariant,
 } from "../lib/r2";
 import { extractDimensions, sniffImageType } from "../lib/imageMeta";
 import { EXIF_SCAN_BYTES, parseExif } from "../lib/exif";
@@ -27,6 +30,7 @@ export function registerImageRoutes(router: Router): void {
   router.post("/api/images/import", importMedia);
   router.get("/api/images/by-hash/:hash", byHash);
   router.post("/api/images/:id/video-thumbnail", cacheVideoThumbnail);
+  router.put("/api/images/:id/variants/:variant", putVariant);
   router.get("/api/images", list);
   // Registered before :id so the literal path wins the match.
   router.get("/api/images/deleted", deletedList);
@@ -79,6 +83,49 @@ async function cacheVideoThumbnail(ctx: Ctx): Promise<Response> {
     .run();
 
   return json({ ok: true });
+}
+
+/**
+ * PUT /api/images/:id/variants/:variant — store a pre-generated JPEG variant
+ * (thumb 480w or full 1600w). Generated on the uploader's device so the Worker
+ * never resizes images on the Free plan's 10 ms CPU budget.
+ */
+async function putVariant(ctx: Ctx): Promise<Response> {
+  const variant = ctx.params.variant;
+  if (variant !== "thumb" && variant !== "full") {
+    return error("Unknown variant; use thumb or full", 400);
+  }
+
+  const image = await ctx.env.DB.prepare(
+    "SELECT r2_key, content_type, uploaded_by FROM images WHERE id = ? AND deleted_at IS NULL",
+  )
+    .bind(ctx.params.id)
+    .first<{ r2_key: string; content_type: string; uploaded_by: string | null }>();
+  if (!image || !image.content_type.startsWith("image/")) return error("Image not found", 404);
+
+  // Attribution-level gate: only the uploader may add variants.
+  if (ctx.displayName && image.uploaded_by && ctx.displayName !== image.uploaded_by) {
+    return error("Not the uploader of this photo", 403);
+  }
+
+  const contentType = (ctx.req.headers.get("Content-Type") ?? "").split(";")[0].trim().toLowerCase();
+  if (contentType !== "image/jpeg") return error("Variant must be a JPEG", 415);
+  const declaredSize = Number(ctx.req.headers.get("Content-Length"));
+  if (!Number.isFinite(declaredSize) || declaredSize < 4 || declaredSize > MAX_VARIANT_BYTES) {
+    return error("Variant must be between 4 bytes and 2 MB", 413);
+  }
+  const bytes = new Uint8Array(await ctx.req.arrayBuffer());
+  if (bytes.byteLength !== declaredSize || bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes[2] !== 0xff) {
+    return error("Invalid JPEG variant", 400);
+  }
+
+  await ctx.env.BUCKET.put(variantR2Key(image.r2_key, variant as MediaVariant), bytes, {
+    httpMetadata: {
+      contentType: "image/jpeg",
+      cacheControl: "public, max-age=31536000, immutable",
+    },
+  });
+  return json({ ok: true, variant });
 }
 
 /**

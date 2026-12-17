@@ -1,29 +1,30 @@
 import type { Ctx, Router } from "../router";
 import { error } from "../lib/json";
+import { variantR2Key, type MediaVariant } from "../lib/r2";
 
 /**
  * Gated media byte serving.
  *
  *   GET /media/:key           — stream the original from R2 (including video ranges)
- *   GET /media/:key?v=thumb   — 480w variant  (grid tiles)
- *   GET /media/:key?v=full    — 1600w variant (lightbox)
+ *   GET /media/:key?v=thumb   — 480w JPEG variant  (grid tiles)
+ *   GET /media/:key?v=full    — 1600w JPEG variant (lightbox)
  *
- * Variants transform through the Images binding (Cloudflare's image
- * pipeline, not Worker CPU) and are cached in the Cache API with a long
- * immutable TTL. The cache check runs AFTER the session gate, and caching
- * stays inside the Worker on purpose: platform-level response caching would
- * serve gated bytes without running the Worker at all.
+ * Variants are pre-generated at upload time (browser canvas or the CLI
+ * uploader) and stored beside the original in R2. Serving them is a plain R2
+ * stream cached in the Cache API with a long immutable TTL. We deliberately
+ * do not transform on demand in the Worker: an Images binding transform
+ * costs 68-266 ms of CPU on a 24 MP original, far over the Workers Free
+ * 10 ms per-request limit, so bursts of uncached tiles failed with 1102.
  *
- * The Cache API layer is what keeps repeat views from re-counting against
- * the 5,000 unique transformations / 30 days Free allowance.
+ * The cache check runs AFTER the session gate, and caching stays inside the
+ * Worker on purpose: platform-level response caching would serve gated bytes
+ * without running the Worker at all.
+ *
+ * Missing variants fall back to the original bytes (short-lived cache) so a
+ * photo is still viewable if variant generation failed on the uploader.
  */
 
-const VARIANTS = {
-  thumb: { width: 480, quality: 78 },
-  full: { width: 1600, quality: 85 },
-} as const;
-
-type VariantName = keyof typeof VARIANTS;
+type VariantName = MediaVariant;
 
 export function registerMediaRoutes(router: Router): void {
   router.get("/media/:key", serve);
@@ -84,7 +85,11 @@ async function serveCachedVideoThumbnail(
   return response;
 }
 
-async function serveOriginal(ctx: Ctx, key: string): Promise<Response> {
+async function serveOriginal(
+  ctx: Ctx,
+  key: string,
+  cacheControl = "private, max-age=31536000, immutable",
+): Promise<Response> {
   const rangeHeader = ctx.req.headers.get("Range");
   const metadata = rangeHeader ? await ctx.env.BUCKET.head(key) : null;
   if (rangeHeader && !metadata) return error("Not found", 404);
@@ -104,7 +109,7 @@ async function serveOriginal(ctx: Ctx, key: string): Promise<Response> {
   headers.set("Accept-Ranges", "bytes");
   // Originals are immutable (keys are unique per upload) but session-gated,
   // so only the browser's private cache may store them.
-  headers.set("Cache-Control", "private, max-age=31536000, immutable");
+  headers.set("Cache-Control", cacheControl);
   if (range) {
     headers.set("Content-Range", `bytes ${range.offset}-${range.offset + range.length - 1}/${metadata!.size}`);
     headers.set("Content-Length", String(range.length));
@@ -132,29 +137,12 @@ function parseRange(header: string, size: number): { offset: number; length: num
   return { offset: start, length: last - start + 1 };
 }
 
-/**
- * `format=auto` semantics, negotiated from the Accept header since the
- * binding requires an explicit output format. The chosen format is part of
- * the cache key so AVIF-capable and legacy browsers never share entries.
- */
-function negotiateFormat(accept: string | null): {
-  mime: "image/avif" | "image/webp" | "image/jpeg";
-  label: string;
-} {
-  const a = accept ?? "";
-  if (a.includes("image/avif")) return { mime: "image/avif", label: "avif" };
-  if (a.includes("image/webp")) return { mime: "image/webp", label: "webp" };
-  return { mime: "image/jpeg", label: "jpeg" };
-}
-
 async function serveVariant(ctx: Ctx, key: string, variant: VariantName): Promise<Response> {
-  const format = negotiateFormat(ctx.req.headers.get("Accept"));
-
-  // Normalized cache key: key + variant + negotiated format, nothing else.
+  // Normalized cache key: key + variant + fixed jpeg format, nothing else.
   const cacheUrl = new URL(ctx.url.origin);
   cacheUrl.pathname = `/media/${encodeURIComponent(key)}`;
   cacheUrl.searchParams.set("v", variant);
-  cacheUrl.searchParams.set("f", format.label);
+  cacheUrl.searchParams.set("f", "jpeg");
   const cacheKey = new Request(cacheUrl.toString(), { method: "GET" });
 
   const cache = caches.default;
@@ -165,31 +153,22 @@ async function serveVariant(ctx: Ctx, key: string, variant: VariantName): Promis
     return hit;
   }
 
-  const obj = await ctx.env.BUCKET.get(key);
-  if (!obj) return error("Not found", 404);
-
-  const preset = VARIANTS[variant];
-  try {
-    // Stream R2 → Images pipeline; the original is never buffered in memory.
-    const transformed = await ctx.env.IMAGES.input(obj.body)
-      .transform({ width: preset.width, fit: "scale-down" })
-      .output({ format: format.mime, quality: preset.quality });
-
-    const upstream = transformed.response();
-    const headers = new Headers(upstream.headers);
-    headers.set("Cache-Control", "public, max-age=31536000, immutable");
-    headers.set("Vary", "Accept");
-    headers.set("X-Gallery-Cache", "miss");
-    const response = new Response(upstream.body, { status: 200, headers });
-
-    // Store before returning so the next request never re-transforms.
-    ctx.exec.waitUntil(cache.put(cacheKey, response.clone()));
-    return response;
-  } catch (err) {
-    // Transform can fail for originals past the binding's 20 MB input limit
-    // or exotic payloads; degrade to the original bytes rather than a broken
-    // tile. (obj.body may be locked after a failed transform — re-fetch.)
-    console.warn("Variant transform failed; serving original", { key, variant, err });
-    return serveOriginal(ctx, key);
+  const obj = await ctx.env.BUCKET.get(variantR2Key(key, variant));
+  if (!obj) {
+    // Variant not generated yet (or generation failed): serve the original
+    // without an immutable cache header so a later variant upload is picked up.
+    return serveOriginal(ctx, key, "private, max-age=0, must-revalidate");
   }
+
+  const headers = new Headers();
+  obj.writeHttpMetadata(headers);
+  headers.set("Content-Type", obj.httpMetadata?.contentType ?? "image/jpeg");
+  headers.set("Content-Length", String(obj.size));
+  headers.set("etag", obj.httpEtag);
+  headers.set("Cache-Control", "public, max-age=31536000, immutable");
+  headers.set("X-Gallery-Cache", "miss");
+  const response = new Response(obj.body, { status: 200, headers });
+
+  ctx.exec.waitUntil(cache.put(cacheKey, response.clone()));
+  return response;
 }

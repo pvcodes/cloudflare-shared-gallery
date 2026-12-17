@@ -369,6 +369,45 @@ class Gallery:
                 time.sleep(1 + attempt)
         raise RuntimeError(f"R2 upload failed for {local.name} ({key}): {last_error}")
 
+    def r2_exists(self, key: str) -> bool:
+        try:
+            conn = self._r2_open("HEAD", key, EMPTY_SHA256)
+            conn.endheaders()
+            response = conn.getresponse()
+            response.read()
+            conn.close()
+            return response.status == 200
+        except (OSError, http.client.HTTPException):
+            return False
+
+    def r2_get_file(self, key: str, dest: pathlib.Path) -> None:
+        """Download one R2 object to a local file (used by variant backfill)."""
+        last_error = ""
+        for attempt in range(3):
+            try:
+                conn = self._r2_open("GET", key, EMPTY_SHA256)
+                conn.endheaders()
+                response = conn.getresponse()
+                if response.status == 200:
+                    with dest.open("wb") as handle:
+                        while True:
+                            chunk = response.read(1024 * 1024)
+                            if not chunk:
+                                break
+                            handle.write(chunk)
+                    conn.close()
+                    return
+                body = response.read()
+                conn.close()
+                last_error = f"HTTP {response.status}: {body[:200].decode('utf-8', 'replace')}"
+                if response.status < 500 and response.status != 429:
+                    break
+            except (OSError, http.client.HTTPException) as err:
+                last_error = str(err)
+            if attempt < 2:
+                time.sleep(1 + attempt)
+        raise RuntimeError(f"R2 download failed for {key}: {last_error}")
+
     def r2_rm(self, key: str) -> None:
         for attempt in range(3):
             try:
@@ -1028,6 +1067,88 @@ def image_dims(tools: Tooling, path: pathlib.Path) -> tuple[int | None, int | No
     return None, None
 
 
+VARIANT_PRESETS = (
+    ("thumb", 480, 78),
+    ("full", 1600, 85),
+)
+
+
+def variant_keys_for(original_key: str) -> dict[str, str]:
+    """Mirror of variantR2Key() in src/worker/lib/r2.ts."""
+    directory, _, filename = original_key.rpartition("/")
+    stem = filename.rsplit(".", 1)[0] if "." in filename else filename
+    base = f"{directory}/{stem}" if directory else stem
+    return {name: f"{base}.{name}.jpg" for name, _, _ in VARIANT_PRESETS}
+
+
+def make_image_variants(
+    tools: Tooling, src: pathlib.Path, out_dir: pathlib.Path, stem: str
+) -> dict[str, pathlib.Path] | None:
+    """Build 480w/1600w JPEG variants locally. Returns None if no tool is available."""
+    outputs = {name: out_dir / f"{stem}.{name}.jpg" for name, _, _ in VARIANT_PRESETS}
+
+    if tools.sips:
+        for name, max_edge, quality in VARIANT_PRESETS:
+            out = outputs[name]
+            res = run(
+                [
+                    tools.sips,
+                    "-Z",
+                    str(max_edge),
+                    "-s",
+                    "format",
+                    "jpeg",
+                    "-s",
+                    "formatOptions",
+                    str(quality),
+                    str(src),
+                    "--out",
+                    str(out),
+                ]
+            )
+            if res.returncode != 0 or not out.is_file() or out.stat().st_size < 4:
+                raise RuntimeError(f"sips failed building {name} variant: {res.stderr.strip()}")
+        return outputs
+
+    if tools.ffmpeg:
+        for name, max_edge, quality in VARIANT_PRESETS:
+            out = outputs[name]
+            qscale = "3" if quality >= 80 else "5"
+            res = run(
+                [
+                    tools.ffmpeg,
+                    "-y",
+                    "-v",
+                    "error",
+                    "-i",
+                    str(src),
+                    "-vf",
+                    f"scale='min({max_edge},iw)':-2",
+                    "-frames:v",
+                    "1",
+                    "-q:v",
+                    qscale,
+                    str(out),
+                ]
+            )
+            if res.returncode != 0 or not out.is_file() or out.stat().st_size < 4:
+                raise RuntimeError(f"ffmpeg failed building {name} variant: {res.stderr.strip()}")
+        return outputs
+
+    try:
+        from PIL import Image, ImageOps  # type: ignore[import-not-found]
+    except ImportError:
+        return None
+
+    with Image.open(src) as raw:
+        image = ImageOps.exif_transpose(raw).convert("RGB")
+        for name, max_edge, quality in VARIANT_PRESETS:
+            resized = image.copy()
+            resized.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
+            resized.save(outputs[name], format="JPEG", quality=quality, optimize=True)
+    return outputs
+
+
 def make_playback(tools: Tooling, src: pathlib.Path, out: pathlib.Path, preset: str) -> None:
     vf = "scale='min(1920,iw)':'min(1080,ih)':force_original_aspect_ratio=decrease"
     base = [
@@ -1178,6 +1299,22 @@ def upload_one(
         print("    uploading original to R2...")
         gallery.r2_put(key, path, content_type, payload_hash=content_hash)
         uploaded_keys.append(key)
+
+        if not is_video:
+            with tempfile.TemporaryDirectory(prefix="gallery-") as tmp:
+                variants = make_image_variants(tools, path, pathlib.Path(tmp), media_id)
+                if variants is None:
+                    print(
+                        "    warning: no variant tool found (sips, ffmpeg, or Pillow); "
+                        "skipping thumb/full variants"
+                    )
+                else:
+                    vkeys = variant_keys_for(key)
+                    for variant_name in ("thumb", "full"):
+                        vkey = vkeys[variant_name]
+                        print(f"    uploading {variant_name} variant: {vkey}")
+                        gallery.r2_put(vkey, variants[variant_name], "image/jpeg")
+                        uploaded_keys.append(vkey)
 
         if is_video:
             if not skip_playback:

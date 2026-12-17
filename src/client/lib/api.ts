@@ -168,6 +168,40 @@ export function uploadImage(
   });
 }
 
+/** Uploads a pre-generated JPEG variant for an image (thumb or full). */
+export function uploadImageVariant(
+  imageId: string,
+  variant: "thumb" | "full",
+  blob: Blob,
+): Promise<void> {
+  return fetch(`/api/images/${encodeURIComponent(imageId)}/variants/${variant}`, {
+    method: "PUT",
+    credentials: "include",
+    headers: {
+      "Content-Type": "image/jpeg",
+      ...userHeader(),
+    },
+    body: blob,
+  }).then(
+    async (res) => {
+      if (res.status === 401) unauthorizedHandler?.();
+      if (!res.ok) {
+        let message = `Variant upload failed (${res.status})`;
+        try {
+          const data = (await res.json()) as { error?: string };
+          if (data.error) message = data.error;
+        } catch {
+          // Non-JSON error body; keep the fallback message.
+        }
+        throw new ApiError(message, res.status);
+      }
+    },
+    () => {
+      throw new ApiError("Network error uploading image variant", 0);
+    },
+  );
+}
+
 /* ------------------------------ collections ------------------------------ */
 
 export function listCollections(): Promise<ApiCollection[]> {

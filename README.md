@@ -6,8 +6,10 @@ browser or from the command line, organise media into collections, browse from a
 device, and install it as a PWA on phones and desktops.
 
 Built as a single Cloudflare Worker: Workers Static Assets serve the React client,
-R2 stores originals and video renditions, D1 stores metadata, and the Cloudflare
-Images binding generates cached thumbnails on demand.
+R2 stores originals, pre-generated photo thumbnails/variants, and video renditions,
+and D1 stores metadata. Variants are generated on the uploader device and served
+straight from R2 through the gated Worker with Cache API caching, because on-demand
+transforms in the Worker exceed the Free plan's 10 ms CPU limit.
 
 ## Features
 
@@ -40,16 +42,17 @@ Images binding generates cached thumbnails on demand.
 
 | Piece | Responsibility |
 |---|---|
-| Worker (`src/worker`) | Auth, API routes, session gate, media streaming, image transforms |
+| Worker (`src/worker`) | Auth, API routes, session gate, media streaming |
 | Static Assets | Built React client (`dist/client` via the Vite plugin) |
-| R2 (`BUCKET`) | Originals, playback MP4s, video thumbnails |
+| R2 (`BUCKET`) | Originals, `*.thumb.jpg`/`*.full.jpg`, playback MP4s, video thumbnails |
 | D1 (`DB`) | Images, collections, shares, login attempts, migrations |
-| Images (`IMAGES`) | Server-side thumbnail and responsive variants, cached in `caches.default` |
+| Images (`IMAGES`) | Free `.info()` dimension lookup on upload |
 
 The Worker handles `/api/*`, `/media/*`, and `/share/*` first; everything else falls
-back to the single-page app shell. All transformed variants are cached in the Cache
-API inside the gated Worker so repeat views do not consume image transformation
-quota. Platform Worker response caching is intentionally left off so cached
+back to the single-page app shell. Photo variants are generated on the device
+(browser canvas on upload, `sips`/`ffmpeg`/Pillow in the CLI uploader), uploaded via
+`PUT /api/images/:id/variants/:variant`, and cached in the Cache API inside the gated
+Worker. Platform Worker response caching is intentionally left off so cached
 responses never bypass the session gate.
 
 ### Data and migrations
@@ -143,9 +146,9 @@ to D1 and is safe to rerun: already uploaded files are skipped by content hash.
 
 ### What it does
 
-- **Photos:** uploads the original to R2, reads dimensions and EXIF/eXIf metadata,
-  and inserts the `images` row. The Worker generates thumbnails and responsive
-  variants on demand.
+- **Photos:** uploads the original and its 480w/1600w JPEG variants to R2, reads
+  dimensions and EXIF/eXIf metadata, and inserts the `images` row. Existing photos
+  can be backfilled with `scripts/backfill-variants.py --db <db> --skip-existing`.
 - **Videos:** uploads the original, creates a 1080p H.264 faststart playback MP4
   (`<id>.playback.mp4`), extracts a JPEG preview to `video-thumbnails/<id>.jpg`, and
   inserts the `images` and `video_thumbnails` rows. Use `--skip-playback` to serve
@@ -245,13 +248,15 @@ rule for `/api/*` scoped to your IP.
 ## Free plan limits and safety
 
 The design stays inside Cloudflare's free tiers: 10 GB of R2 storage, 100k Worker
-requests per day, and 5,000 image transformations per 30 days. Thumbnails are cached
-aggressively so repeat views do not re-transform. The app footer shows live usage.
-See [docs/PRD.md](docs/PRD.md) and [AGENTS.md](AGENTS.md) for design constraints.
+requests per day, and 10 ms CPU per request. Thumbnails are pre-generated on the
+uploader so the Worker only streams R2 objects and caches them; a 24 MP on-demand
+transform would cost 68-266 ms CPU and fail with error 1102. The app footer shows
+live usage. See [docs/PRD.md](docs/PRD.md) and [AGENTS.md](AGENTS.md) for design
+constraints.
 
 Platform guardrails for this project: no Durable Objects, Queues, Cron Triggers, KV,
-or Cloudflare Access. Images are never resized inside the Worker; the Images binding
-does the work from the R2 stream and results are cached in the Cache API.
+or Cloudflare Access. Images are never resized inside the Worker; variants are built
+at upload time and cached in the Cache API.
 
 Security invariants:
 
