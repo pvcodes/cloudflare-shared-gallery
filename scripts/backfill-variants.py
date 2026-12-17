@@ -115,13 +115,10 @@ def main() -> None:
             return row, "failed", str(err)
 
     started = time.time()
-    if args.workers > 1:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=args.workers) as pool:
-            results = list(pool.map(run_row, rows))
-    else:
-        results = [run_row(row) for row in rows]
 
-    for row, status, error in results:
+    def record(row: dict, status: str, error: str | None) -> None:
+        nonlocal done, skipped, failed, processed
+        processed += 1
         if status == "done":
             done += 1
         elif status == "skipped":
@@ -129,6 +126,22 @@ def main() -> None:
         else:
             failed += 1
             print(f"FAILED {row.get('original_name')} ({row['r2_key']}): {error}", file=sys.stderr)
+        if processed % 25 == 0 or processed == total:
+            print(
+                f"-- progress: {processed}/{total} (built {done}, skipped {skipped}, "
+                f"failed {failed}) in {time.time() - started:.0f}s",
+                flush=True,
+            )
+
+    processed = 0
+    if args.workers > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=args.workers) as pool:
+            futures = [pool.submit(run_row, row) for row in rows]
+            for future in concurrent.futures.as_completed(futures):
+                record(*future.result())
+    else:
+        for row in rows:
+            record(*run_row(row))
     elapsed = time.time() - started
     print(
         f"Variants built {done}, skipped {skipped}, failed {failed} "
