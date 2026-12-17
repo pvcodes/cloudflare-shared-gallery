@@ -5,6 +5,9 @@ A private photo and video gallery for a small group, running entirely on the
 browser or from the command line, organise media into collections, browse from any
 device, and install it as a PWA on phones and desktops.
 
+New to the codebase? Read [`docs/DEVELOPER_GUIDE.md`](docs/DEVELOPER_GUIDE.md) for the full
+architecture, API reference, media pipeline, operations runbook, and known limitations.
+
 Built as a single Cloudflare Worker: Workers Static Assets serve the React client,
 R2 stores originals, pre-generated photo thumbnails/variants, and video renditions,
 and D1 stores metadata. Variants are generated on the uploader device and served

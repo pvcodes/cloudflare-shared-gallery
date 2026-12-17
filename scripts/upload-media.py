@@ -2,9 +2,9 @@
 """Push photos and videos from your Mac into the personal Shared Gallery.
 
 For every file:
-  photo: upload the original to R2, then insert the images row in D1 (thumbnails
-         and 1600w variants are generated on demand by the Worker's Images
-         binding and cached, so nothing is pre-generated for photos).
+  photo: upload the original to R2, generate and upload 480w/1600w JPEG
+         variants beside it (<id>.thumb.jpg, <id>.full.jpg) using local
+         sips, ffmpeg, or Pillow, then insert the images row in D1.
   video: upload the original to R2, build a 1080p H.264 faststart playback MP4
          and upload it as <id>.playback.mp4, extract a JPEG preview frame to
          video-thumbnails/<id>.jpg, then insert the images row (with
